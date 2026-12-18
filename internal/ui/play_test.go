@@ -168,7 +168,7 @@ func TestSavedGhostIsAnnounced(t *testing.T) {
 	p.s.Begin()
 	saw := false
 	for i := 0; i < sim.LoopTicks && p.s.Phase == sim.Playing; i++ {
-		p.tick(pl.Next(&p.s.W.Selves[1], p.s.W.Tick))
+		p.tick(pl.Next(p.s.W, 1))
 		for _, q := range p.fx.pops {
 			if q.text == "1 SAVED" {
 				saw = true

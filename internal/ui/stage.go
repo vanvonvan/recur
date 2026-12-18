@@ -25,7 +25,7 @@ func (p *play) drive(pl *sim.Pilot, n int) {
 	for i := 0; i < n && p.s.Phase == sim.Playing; i++ {
 		p.t += dt
 		p.fx.step()
-		p.tick(pl.Next(&p.s.W.Selves[p.s.Me()], p.s.W.Tick))
+		p.tick(pl.Next(p.s.W, p.s.Me()))
 	}
 }
 

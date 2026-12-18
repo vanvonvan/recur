@@ -4,10 +4,27 @@ import "math"
 
 // Order is one step of a pilot's script.
 type Order struct {
-	Op byte // 'g' go to, 'd' dash at, 'h' hold the action aiming at, 'w' wait, 'u' wait until, 'a' act once
-	P  Vec  // where
-	N  int  // ticks (wait, hold) or the tick to wait until
+	Op byte    // see the functions that make orders
+	P  Vec     // where
+	N  int     // ticks (wait, hold), the tick to wait until, or a foe
+	D  float64 // a distance or a length
+	A  Vec     // where to aim while marching
 }
+
+// March walks to x, y holding the action (a ward) toward ax, ay.
+func March(x, y, ax, ay float64) Order { return Order{Op: 'm', P: Vec{x, y}, A: Vec{ax, ay}} }
+
+// GoNear walks toward foe f until within d of it.
+func GoNear(f int, d float64) Order { return Order{Op: 'n', N: f, D: d} }
+
+// DashFoe dashes at foe f where it is now, once the dash is ready.
+func DashFoe(f int) Order { return Order{Op: 'f', N: f} }
+
+// AtShot waits until turret f is about to fire (or has died).
+func AtShot(f int) Order { return Order{Op: 's', N: f} }
+
+// AimFoe holds the action (a ward) toward foe f for n ticks.
+func AimFoe(f, n int) Order { return Order{Op: 'H', N: f, D: float64(n)} }
 
 // Go, Dash, Hold, Wait, Until and Act make orders.
 func Go(x, y float64) Order          { return Order{Op: 'g', P: Vec{x, y}} }
@@ -32,8 +49,9 @@ type Pilot struct {
 func (p *Pilot) Done() bool { return p.i >= len(p.Orders) }
 
 // Next gives the input for this tick, for a self at me at the given tick.
-func (p *Pilot) Next(self *Self, tick int) Input {
-	me := self.P
+func (p *Pilot) Next(w *World, i int) Input {
+	self := &w.Selves[i]
+	me, tick := self.P, w.Tick
 	if p.wait > 0 {
 		p.wait--
 		return p.in(0, false)
@@ -78,6 +96,62 @@ func (p *Pilot) Next(self *Self, tick int) Input {
 			if p.n < o.N {
 				p.n++
 				return p.in(0, false)
+			}
+			p.n = 0
+			p.i++
+			continue
+		case 'm':
+			d := o.P.Sub(me)
+			if d.Len() < 0.2 {
+				p.i++
+				continue
+			}
+			p.aim = o.A
+			return p.in(keysToward(d), true)
+		case 'n':
+			f := &w.Foes[o.N]
+			d := f.P.Sub(me)
+			if !f.Alive || d.Len() <= o.D {
+				p.i++
+				continue
+			}
+			p.aim = f.P
+			return p.in(keysToward(d), false)
+		case 'f':
+			f := &w.Foes[o.N]
+			if !f.Alive {
+				if p.acted { // it broke on our dash: let the dash finish
+					p.wait = DashTicks
+				}
+				p.acted = false
+				p.i++
+				continue
+			}
+			p.aim = f.P
+			if self.Cool > 0 || self.Dashing() {
+				return p.in(0, false)
+			}
+			if !p.acted {
+				p.acted = true
+				return p.in(0, true)
+			}
+			p.acted = false
+			p.i++
+			p.wait = DashTicks
+			return p.in(0, false)
+		case 's':
+			f := &w.Foes[o.N]
+			if !f.Alive || f.Lock >= TurretLock-1 {
+				p.i++
+				continue
+			}
+			return p.in(0, false)
+		case 'H':
+			f := &w.Foes[o.N]
+			p.aim = f.P
+			if p.n < int(o.D) {
+				p.n++
+				return p.in(0, true)
 			}
 			p.n = 0
 			p.i++
@@ -134,7 +208,7 @@ func Record(l *Level, pilots []Pilot) (*Session, error) {
 		}
 		s.Begin()
 		for s.Phase == Playing {
-			s.Step(p.Next(&s.W.Selves[s.Me()], s.W.Tick))
+			s.Step(p.Next(s.W, s.Me()))
 		}
 		if s.Phase == Won {
 			return s, nil

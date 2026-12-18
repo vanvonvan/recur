@@ -59,6 +59,14 @@ func (w *World) stepTurret(f int) {
 	o := &w.Foes[f]
 	t, at, ok := w.target(o.P, TurretRange)
 	o.Target = t
+	if ok && t < len(w.Selves) {
+		// Lead a moving self: aim where it will be when the bolt gets there.
+		v := w.Selves[t].V
+		if w.Selves[t].Dashing() {
+			v = Vec{}
+		}
+		at = at.Add(v.Mul(at.Dist(o.P) / BoltSpeed * 0.85))
+	}
 	if o.Lock > 0 {
 		o.Lock++
 		if ok && o.Lock <= TurretTrack {
@@ -172,7 +180,8 @@ func (w *World) boltWard(bl *Bolt, from, to Vec) bool {
 		if !ok {
 			continue
 		}
-		if hit, _ := SegCross(from, to, a, b); hit {
+		hit, _ := SegCross(from, to, a, b)
+		if hit || SegDist(to, a, b) < BoltR+0.06 || SegDist(from, a, b) < BoltR+0.06 {
 			bl.Dead = true
 			w.emit(Event{Kind: EvBlock, P: from, Self: i, Foe: bl.Owner})
 			return true

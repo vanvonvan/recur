@@ -217,7 +217,7 @@ func TestBreakingTheTurretSavesTheGhost(t *testing.T) {
 	p := pilot(Blade, Go(10.4, 7.5), Go(11.6, 7.5), Dash(14.5, 10.5))
 	s.Begin()
 	for s.Phase == Playing {
-		s.Step(p.Next(&s.W.Selves[1], s.W.Tick))
+		s.Step(p.Next(s.W, 1))
 	}
 	if s.W.Foes[0].Alive {
 		t.Fatalf("turret still standing; me alive %v died %d by %v at %v", s.W.Selves[1].Alive, s.W.Selves[1].DiedAt, s.W.Selves[1].DiedBy, s.W.Selves[1].P)
@@ -420,7 +420,7 @@ func TestSentinelArmourAndFlank(t *testing.T) {
 	clang = false
 	p := pilot(Blade, Go(9, 10.5), Dash(14.5, 10.5), Wait(20))
 	for !p.Done() && s.Phase != Over {
-		s.Step(p.Next(&s.W.Selves[0], s.W.Tick))
+		s.Step(p.Next(s.W, 0))
 		for _, e := range s.W.Events {
 			if e.Kind == EvClang {
 				clang = true
@@ -623,5 +623,15 @@ func TestGeometry(t *testing.T) {
 	}
 	if d := SegDist(Vec{1, 1}, Vec{0, 0}, Vec{2, 0}); math.Abs(d-1) > 1e-9 {
 		t.Error("SegDist")
+	}
+}
+
+// A ward walking into a bolt still stops it, even when its step carries the
+// shield past the bolt's position.
+func TestMarchingWardStopsBolts(t *testing.T) {
+	l := lvl(allRoles, 3, room("S", 3, 10, "C", 28, 3, "t", 27, 10))
+	s, _ := Record(l, []Pilot{pilot(Ward, March(24, 10.5, 28, 10.5), Hold(27.5, 10.5, 600))})
+	if !s.W.Selves[0].Alive {
+		t.Fatalf("a ward marching at a turret fell at %d", s.W.Selves[0].DiedAt)
 	}
 }
