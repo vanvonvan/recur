@@ -159,4 +159,3 @@ func paintIcon(img *ebiten.Image) {
 	op.GeoM.Translate(mg, mg)
 	img.DrawImage(mask, op)
 }
-
