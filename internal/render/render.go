@@ -113,6 +113,7 @@ type Renderer struct {
 	scene                    *ebiten.Image
 	light, half, qtr         *ebiten.Image
 	eighth, blur             *ebiten.Image
+	glowA, glowB             *ebiten.Image
 }
 
 // New makes a renderer.
@@ -754,5 +755,54 @@ func (r *Renderer) drawEffects(sc *Scene) {
 		x, y := r.px(g.P)
 		e := 1 - (1-t)*(1-t)
 		put(r.light, r.sp.ring, x, y, s*g.Radius*2*e, 0, g.Col.C((1-t)*0.9), true)
+	}
+}
+
+// Backdrop fills dst with the arena's glass, dimmed, for menus to sit on.
+func (r *Renderer) Backdrop(dst *ebiten.Image, t float64) {
+	w, h := dst.Bounds().Dx(), dst.Bounds().Dy()
+	cell := float64(h) / 16
+	o := &ebiten.DrawRectShaderOptions{}
+	o.Uniforms = map[string]any{
+		"Origin":   []float32{0, 0},
+		"Cell":     float32(cell),
+		"Cells":    []float32{float32(float64(w) / cell), 16},
+		"Time":     float32(t),
+		"Progress": float32(0),
+		"Rewind":   float32(0),
+	}
+	dst.DrawRectShader(w, h, r.floorSh, o)
+	vector.FillRect(dst, 0, 0, float32(w), float32(h), color.RGBA{0, 0, 0, 120}, false)
+}
+
+// Glow draws a soft light behind something already drawn into src, onto dst.
+func (r *Renderer) Glow(dst, src *ebiten.Image, x, y float64, col RGB, a float64) {
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	if r.glowA == nil || r.glowA.Bounds().Dx() != sw/4+1 || r.glowA.Bounds().Dy() != sh/4+1 {
+		if r.glowA != nil {
+			r.glowA.Deallocate()
+			r.glowB.Deallocate()
+		}
+		r.glowA = ebiten.NewImage(sw/4+1, sh/4+1)
+		r.glowB = ebiten.NewImage(sw/8+1, sh/8+1)
+	}
+	r.glowA.Clear()
+	r.glowB.Clear()
+	o := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
+	o.GeoM.Scale(0.25, 0.25)
+	r.glowA.DrawImage(src, o)
+	o = &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
+	o.GeoM.Scale(0.5, 0.5)
+	r.glowB.DrawImage(r.glowA, o)
+	for _, im := range []struct {
+		img *ebiten.Image
+		k   float64
+		a   float64
+	}{{r.glowA, 4, 1.1}, {r.glowB, 8, 1.6}} {
+		o := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear, Blend: ebiten.BlendLighter}
+		o.GeoM.Scale(im.k, im.k)
+		o.GeoM.Translate(x, y)
+		o.ColorScale.ScaleWithColor(col.C(a * im.a))
+		dst.DrawImage(im.img, o)
 	}
 }

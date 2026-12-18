@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/vanvonvan/recur/internal/levels"
 	"math"
 	"testing"
 
@@ -15,19 +16,25 @@ func testApp(t *testing.T) *App {
 	return a
 }
 
-func idle() *input { return &input{} }
+// startNoIntro opens a level with its card already dismissed.
+func startNoIntro(a *App, i int) {
+	a.startLevel(i)
+	a.scr.(*play).intro = false
+}
+
+func idle() *input { return &input{focused: true} }
 
 // The mouse aims exactly where it points, at Retina size: the cursor is in
 // device pixels already, and so is the arena's placement.
 func TestAimIsExact(t *testing.T) {
 	a := testApp(t)
-	a.startLevel(0)
+	startNoIntro(a, 0)
 	p := a.scr.(*play)
 	lay := layoutFor(a.w, a.h)
 	a.r.Fit(a.w, a.h, lay.arena.x, lay.arena.y, lay.arena.w, lay.arena.h)
 	want := sim.Vec{X: 17.25, Y: 6.5}
 	x, y := a.r.ToScreen(want)
-	in := &input{mx: x, my: y}
+	in := &input{focused: true, mx: x, my: y}
 	in.held[actRight] = true
 	p.update(in)
 	got := p.s.W.Selves[0].Aim
@@ -44,7 +51,7 @@ func TestAimIsExact(t *testing.T) {
 
 func TestLoopRewindsAndKeeps(t *testing.T) {
 	a := testApp(t)
-	a.startLevel(1)
+	startNoIntro(a, 1)
 	p := a.scr.(*play)
 	in := idle()
 	in.held[actUp] = true
@@ -75,7 +82,7 @@ func TestLoopRewindsAndKeeps(t *testing.T) {
 
 func TestEndLoopFastForwards(t *testing.T) {
 	a := testApp(t)
-	a.startLevel(1)
+	startNoIntro(a, 1)
 	p := a.scr.(*play)
 	in := idle()
 	in.hit[actEnd] = true
@@ -94,7 +101,7 @@ func TestEndLoopFastForwards(t *testing.T) {
 func TestRoleKeysOnlyBeforeTheLoop(t *testing.T) {
 	a := testApp(t)
 	idx := -1
-	for i, l := range allLevels() {
+	for i, l := range levels.All {
 		if len(l.Roles) > 1 {
 			idx = i
 			break
@@ -103,7 +110,7 @@ func TestRoleKeysOnlyBeforeTheLoop(t *testing.T) {
 	if idx < 0 {
 		t.Skip("no level offers a second role yet")
 	}
-	a.startLevel(idx)
+	startNoIntro(a, idx)
 	p := a.scr.(*play)
 	r := p.l.Roles[1]
 	in := idle()
@@ -116,7 +123,7 @@ func TestRoleKeysOnlyBeforeTheLoop(t *testing.T) {
 
 func TestWinRecordsStars(t *testing.T) {
 	a := testApp(t)
-	a.startLevel(0)
+	startNoIntro(a, 0)
 	p := a.scr.(*play)
 	pl := sim.Pilot{Role: sim.Blade, Orders: []sim.Order{sim.Go(15.5, 3.5), sim.Go(21, 9.5), sim.Dash(24.5, 9.5)}}
 	p.drive(&pl, sim.LoopTicks)

@@ -9,6 +9,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
+	"github.com/vanvonvan/recur/internal/levels"
 	"github.com/vanvonvan/recur/internal/render"
 	"github.com/vanvonvan/recur/internal/sim"
 )
@@ -275,14 +276,74 @@ func (p *play) drawHUD(dst *ebiten.Image, lay layout) {
 		wdt := textWidth(p.msg, 17*u, medium) + 40*u
 		fillRect(dst, rect{lay.w/2 - wdt/2, y - 24*u, wdt, 36 * u}, color.RGBA{4, 8, 16, uint8(200 * a)})
 		drawText(dst, p.msg, lay.w/2, y, 17*u, medium, center, color.RGBA{0xe6, 0xee, 0xfc, uint8(255 * a)})
+	} else if c := p.coach(); c != "" && p.mode == mPlay && !p.intro {
+		y := lay.arena.y + 30*u
+		wdt := textWidth(c, 16*u, medium) + 40*u
+		fillRect(dst, rect{lay.w/2 - wdt/2, y - 23*u, wdt, 34 * u}, color.RGBA{4, 8, 16, 190})
+		drawText(dst, c, lay.w/2, y, 16*u, medium, center, render.Gold.C(0.95))
 	}
 }
 
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
+// coach is a hint for a player who seems stuck, or "" when all is well.
+// It only speaks on the first sector's levels, and can be turned off.
+func (p *play) coach() string {
+	if p.a.st.NoCoach || p.s.Phase == sim.Over || p.s.Phase == sim.Won {
+		return ""
 	}
-	return many
+	b := p.a.binds
+	early := p.idx < levels.Sectors[1].First
+	s := p.s
+	switch {
+	case s.Phase == sim.Ready && p.idleT > 4:
+		return fmt.Sprintf("The loop starts when you move (%s).", moveKeys(b))
+	case !early:
+		return ""
+	case s.Phase == sim.Playing && !p.acted && p.noActT > 2.5 && s.W.Selves[s.Me()].Role == sim.Blade:
+		return fmt.Sprintf("%s dashes toward the cursor and breaks what it passes through.", b.short(actAct))
+	case s.Phase == sim.Playing && !s.W.Selves[s.Me()].Alive && len(s.Kept)+1 < p.l.Slots:
+		return fmt.Sprintf("%s ends the loop now and keeps this self.", b.short(actEnd))
+	case s.Phase == sim.Ready && len(s.Kept) > 0 && p.idleT > 1.5:
+		return "Your past self will do the same again. Plan around it."
+	}
+	return ""
+}
+
+// drawIntro is the card each level opens with: what's new here, in plain words.
+func (p *play) drawIntro(dst *ebiten.Image, lay layout) {
+	u := lay.u
+	fillRect(dst, rect{0, 0, lay.w, lay.h}, color.RGBA{0, 0, 0, 150})
+	w := math.Min(720*u, lay.w-80*u)
+	lines := wrap(p.l.Intro, 18*u, regular, w-80*u)
+	h := 250*u + float64(len(lines))*27*u
+	r := rect{(lay.w - w) / 2, (lay.h - h) / 2, w, h}
+	panel(dst, r, u)
+	x := r.x + 40*u
+	sec := levels.Sectors[0]
+	for _, s := range levels.Sectors {
+		if p.idx >= s.First && p.idx < s.First+s.Count {
+			sec = s
+		}
+	}
+	drawSpaced(dst, fmt.Sprintf("LEVEL %s  ·  %s", p.l.ID, upper(sec.Name)), x, r.y+50*u, 13*u, medium, left, cDim)
+	drawText(dst, p.l.Name, x, r.y+92*u, 34*u, semi, left, cText)
+	y := r.y + 140*u
+	for _, ln := range lines {
+		drawText(dst, ln, x, y, 18*u, regular, left, color.RGBA{0xc8, 0xd4, 0xea, 0xff})
+		y += 27 * u
+	}
+	y += 22 * u
+	// Roles on offer.
+	rx := x
+	for _, ro := range p.l.Roles {
+		t := ro.String()
+		tw := textWidth(t, 14*u, semi) + 26*u
+		strokeRect(dst, rect{rx, y - 20*u, tw, 30 * u}, 1*u, cLine)
+		drawText(dst, t, rx+13*u, y, 14*u, semi, left, cText)
+		rx += tw + 10*u
+	}
+	drawText(dst, fmt.Sprintf("Up to %d %s · par %d · %.1f s", p.l.Slots, plural(p.l.Slots, "self", "selves"), p.l.Par, p.l.ParTime), r.x+r.w-40*u, y, 14*u, regular, right, cDim)
+	a := 0.6 + 0.4*math.Sin(p.t*3)
+	drawText(dst, "Enter, Space or click to begin", r.x+r.w/2, r.y+r.h-30*u, 15*u, medium, center, render.Gold.C(a))
 }
 
 var roleBlurb = [sim.NumRoles]string{
@@ -427,6 +488,14 @@ func (p *play) drawTakeHUD(dst *ebiten.Image, lay layout) {
 
 func ebitenRGBA(r, g, b uint8) color.Color { return color.RGBA{r, g, b, 255} }
 
+type colorT = color.Color
+
+func colorA(r, g, b, a uint8) color.Color {
+	// Premultiplied, as Ebitengine expects.
+	f := float64(a) / 255
+	return color.RGBA{uint8(float64(r) * f), uint8(float64(g) * f), uint8(float64(b) * f), a}
+}
+
 // foeCaption says what a foe is doing right now, or "" when it is idle.
 func foeCaption(w *sim.World, o *sim.Foe, me int) string {
 	if !o.Alive {
@@ -472,4 +541,13 @@ func (p *play) nearBigPop(at sim.Vec) bool {
 		}
 	}
 	return false
+}
+
+// moveKeys names the four move keys, such as "WASD".
+func moveKeys(b binds) string {
+	k := b.short(actUp) + b.short(actLeft) + b.short(actDown) + b.short(actRight)
+	if len([]rune(k)) == 4 {
+		return k
+	}
+	return b.short(actUp) + ", " + b.short(actLeft) + ", " + b.short(actDown) + ", " + b.short(actRight)
 }

@@ -50,7 +50,13 @@ type play struct {
 	take     *sim.World
 	takeIns  []sim.Take
 	takeStep int
-	paused   bool
+	// intro: the level's card is up, before anything else.
+	intro bool
+	// demoPilot plays the live self on the title screen.
+	demoPilot *sim.Pilot
+	// For the coach: how long the player has gone without doing things.
+	idleT, noActT float64
+	acted         bool
 }
 
 func newPlay(a *App, idx int) *play { return newPlayOf(a, idx, levels.All[idx]) }
@@ -87,6 +93,22 @@ func (p *play) setMode(m playMode) { p.mode, p.modeT = m, 0 }
 
 func (p *play) update(in *input) {
 	p.t += dt
+	if p.intro {
+		switch {
+		case in.back || in.pressedName("P"):
+			p.a.scr = newPause(p.a, p)
+		case in.confirm || in.space || in.click:
+			p.intro = false
+			p.swallow = true
+			p.a.ears.ui("select")
+		}
+		return
+	}
+	// Escape or P pauses; so does leaving the window mid-loop.
+	if p.mode == mPlay && (in.back || in.pressedName("P") || !in.focused && p.s.Phase == sim.Playing) {
+		p.a.scr = newPause(p.a, p)
+		return
+	}
 	p.modeT += dt
 	if p.msgT > 0 {
 		p.msgT -= dt
@@ -142,10 +164,7 @@ func (p *play) next() {
 func (p *play) updatePlay(in *input) {
 	s := p.s
 	if in.hit[actRetake] {
-		s.Restart()
-		p.resetLoop()
-		p.say(fmt.Sprintf("Loop %d again. Move to begin.", s.Selves()), 3)
-		p.a.ears.ui("retake")
+		p.retake()
 		return
 	}
 	if in.hit[actDrop] {
@@ -197,8 +216,29 @@ func (p *play) updatePlay(in *input) {
 	}
 	aim := p.a.r.ToWorld(in.mx, in.my)
 	si.AimX, si.AimY = float32(aim.X), float32(aim.Y)
+	if s.Phase == sim.Ready && si.Keys == 0 {
+		p.idleT += dt
+	} else {
+		p.idleT = 0
+	}
+	if si.Act {
+		p.acted = true
+	}
+	if s.Phase == sim.Playing && !si.Act {
+		p.noActT += dt
+	} else {
+		p.noActT = 0
+	}
 	p.tick(si)
 	p.afterTick()
+}
+
+// retake starts this loop again without keeping it.
+func (p *play) retake() {
+	p.s.Restart()
+	p.resetLoop()
+	p.say(fmt.Sprintf("Loop %d again. Move to begin.", p.s.Selves()), 3)
+	p.a.ears.ui("retake")
 }
 
 func (p *play) chooseRole(r sim.Role) {
@@ -394,5 +434,8 @@ func (p *play) draw(dst *ebiten.Image) {
 	}
 	if p.mode == mTake {
 		p.drawTakeHUD(dst, lay)
+	}
+	if p.intro {
+		p.drawIntro(dst, lay)
 	}
 }

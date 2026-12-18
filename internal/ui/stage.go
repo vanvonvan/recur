@@ -12,7 +12,7 @@ import (
 )
 
 // Stages are the screens the shot tool can picture, set up as if played.
-var Stages = []string{"select", "ready", "play", "rewind", "win", "take"}
+var Stages = []string{"title", "levels", "intro", "ready", "play", "fall", "rewind", "win", "take", "pause", "help", "help-4", "settings", "controls", "controls-wait"}
 
 func stageApp(w, h int) *App {
 	a := newApp(store.Fresh(""), nil)
@@ -42,6 +42,22 @@ func (p *play) keepWith(pl sim.Pilot) {
 }
 
 func (a *App) setup(name string) error {
+	err := a.setupOnly(name)
+	if p, ok := a.scr.(*play); ok && name != "intro" {
+		p.intro = false
+	}
+	return err
+}
+
+// progress gives the stage app a player part way through the game.
+func (a *App) progress() {
+	for i, l := range levels.All[:6] {
+		a.st.Levels[l.ID] = store.Best{Stars: 3 - i%2, Selves: l.Par, Tick: 300 + 20*i}
+	}
+	a.st.Last = levels.All[9].ID
+}
+
+func (a *App) setupOnly(name string) error {
 	// "at-2-4-310": level 2-4's solution, the last self live, at tick 310.
 	if rest, ok := strings.CutPrefix(name, "at-"); ok {
 		i := strings.LastIndex(rest, "-")
@@ -69,10 +85,42 @@ func (a *App) setup(name string) error {
 		return nil
 	}
 	switch name {
-	case "select":
-		a.st.Levels["1-1"] = store.Best{Stars: 3, Selves: 1, Tick: 100}
-		a.st.Levels["1-2"] = store.Best{Stars: 2, Selves: 2, Tick: 400}
+	case "title":
+		a.progress()
+		a.toTitle()
+		t := a.scr.(*title)
+		for i := 0; i < 200; i++ {
+			t.update(&input{focused: true})
+		}
+	case "levels":
+		a.progress()
 		a.toSelect()
+	case "intro":
+		a.startLevel(9)
+	case "pause":
+		a.startLevel(9)
+		p := a.scr.(*play)
+		sol := levels.Solutions[p.l.ID]
+		p.keepWith(sol[0])
+		pl := sol[1]
+		p.s.SetRole(pl.Role)
+		p.drive(&pl, 200)
+		p.msgT = 0
+		p.intro = false
+		a.scr = newPause(a, p)
+	case "help":
+		a.scr = newHelp(a, newTitle(a))
+	case "help-4":
+		h := newHelp(a, newTitle(a))
+		h.page = len(helpPages) - 1
+		a.scr = h
+	case "settings":
+		a.scr = newSettings(a, newTitle(a))
+	case "controls", "controls-wait":
+		c := newControls(a, newTitle(a))
+		c.row, c.slot = int(actAct), 1
+		c.waiting = name == "controls-wait"
+		a.scr = c
 	case "fall":
 		a.startLevel(9)
 		p := a.scr.(*play)

@@ -5,6 +5,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
+	"github.com/vanvonvan/recur/internal/levels"
 	"github.com/vanvonvan/recur/internal/render"
 	"github.com/vanvonvan/recur/internal/sim"
 	"github.com/vanvonvan/recur/internal/store"
@@ -21,6 +22,9 @@ type input struct {
 	confirm   bool // Enter
 	back      bool // Escape
 	up, down  bool // menu navigation
+	left      bool
+	right     bool
+	space     bool
 	mute      bool
 	full      bool
 	pressed   []string
@@ -75,6 +79,10 @@ type App struct {
 	full    bool
 	quit    bool
 	saveErr string
+	frames  int
+	// swallowClick: a click chose something; until the button is up it
+	// must not count again.
+	swallowClick bool
 }
 
 // NewApp opens the game. st holds settings and progress; ears plays the
@@ -100,7 +108,8 @@ func NewApp(st *store.Store, ears Ears, startErr error) *App {
 
 func newApp(st *store.Store, ears Ears) *App {
 	a := &App{st: st, r: render.New(), binds: loadBinds(st.Controls), ears: earsOrDeaf{ears}, w: 1440, h: 900}
-	a.toSelect()
+	a.applySound()
+	a.toTitle()
 	return a
 }
 
@@ -111,11 +120,33 @@ func (a *App) save() {
 }
 
 func (a *App) startLevel(i int) {
-	a.st.Last = levelID(i)
-	a.scr = newPlay(a, i)
+	a.st.Last = levels.All[i].ID
+	p := newPlay(a, i)
+	p.intro = true
+	a.scr = p
 }
 
-func (a *App) toSelect() { a.scr = newSelect(a) }
+func (a *App) toSelect() { a.scr = newLevels(a, newTitle(a)) }
+
+func (a *App) toTitle() { a.scr = newTitle(a) }
+
+// applySound passes the volume and mute to the ears.
+func (a *App) applySound() {
+	v := a.st.Volume
+	if a.st.Muted {
+		v = 0
+	}
+	if a.ears.e != nil {
+		a.ears.e.SetMaster(v)
+	}
+}
+
+func (a *App) toggleFull() {
+	a.full = !a.full
+	a.st.Fullscreen = a.full
+	ebiten.SetFullscreen(a.full)
+	a.save()
+}
 
 // cursor is where the mouse is, in screen pixels: LayoutF gives every
 // device pixel, and so does the cursor. Tests replace it.
@@ -130,6 +161,9 @@ func (a *App) read() *input {
 		back:      inpututil.IsKeyJustPressed(ebiten.KeyEscape),
 		up:        inpututil.IsKeyJustPressed(ebiten.KeyArrowUp) || inpututil.IsKeyJustPressed(ebiten.KeyW),
 		down:      inpututil.IsKeyJustPressed(ebiten.KeyArrowDown) || inpututil.IsKeyJustPressed(ebiten.KeyS),
+		left:      inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft) || inpututil.IsKeyJustPressed(ebiten.KeyA),
+		right:     inpututil.IsKeyJustPressed(ebiten.KeyArrowRight) || inpututil.IsKeyJustPressed(ebiten.KeyD),
+		space:     inpututil.IsKeyJustPressed(ebiten.KeySpace),
 		mute:      inpututil.IsKeyJustPressed(ebiten.KeyM),
 		full: inpututil.IsKeyJustPressed(ebiten.KeyF11) ||
 			ebiten.IsKeyPressed(ebiten.KeyMeta) && ebiten.IsKeyPressed(ebiten.KeyControl) && inpututil.IsKeyJustPressed(ebiten.KeyF),
@@ -156,13 +190,45 @@ func (a *App) Update() error {
 		a.save()
 	}
 	in := a.read()
+	a.handle(in)
+	return a.after()
+}
+
+// handle runs one tick of input through the app; tests call it directly.
+func (a *App) handle(in *input) {
+	a.frames++
+	if a.swallowClick {
+		if in.mouseHeld || in.click {
+			in.click = false
+			in.pressed = without(in.pressed, mouseLeft)
+		} else {
+			a.swallowClick = false
+		}
+	}
 	if in.full {
-		a.full = !a.full
-		a.st.Fullscreen = a.full
-		ebiten.SetFullscreen(a.full)
-		a.save()
+		a.toggleFull()
+	}
+	if in.mute {
+		if _, ok := a.scr.(*controls); !ok {
+			a.st.Muted = !a.st.Muted
+			a.applySound()
+			a.save()
+		}
 	}
 	a.scr.update(in)
+}
+
+func without(names []string, n string) []string {
+	out := names[:0:0]
+	for _, x := range names {
+		if x != n {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func (a *App) after() error {
 	if a.quit {
 		a.close()
 		return ebiten.Termination

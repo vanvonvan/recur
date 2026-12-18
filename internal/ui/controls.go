@@ -183,7 +183,7 @@ func bindLabel(name string) string {
 	case "AltLeft", "AltRight":
 		return "Alt"
 	case "MetaLeft", "MetaRight":
-		return "⌘"
+		return "Cmd"
 	case "Space":
 		return "Space"
 	}
