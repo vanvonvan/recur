@@ -5,6 +5,7 @@
 //	go run ./tools/shot -out build/shots fight   one screen
 //	go run ./tools/shot -w 2880 -h 1800 fight    at Retina size
 //	go run ./tools/shot -perf fight              time a frame
+//	go run ./tools/shot -out assets art:icon     the icon (also banner, social-preview)
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -35,6 +37,21 @@ func (h *host) Update() error {
 	}
 	h.done = true
 	for _, name := range h.only {
+		if strings.HasPrefix(name, "art:") {
+			w, ht := h.w, h.h
+			switch name[4:] {
+			case "icon":
+				w, ht = 1024, 1024
+			case "banner":
+				w, ht = 1600, 500
+			case "social-preview":
+				w, ht = 1280, 640
+			}
+			img := ebiten.NewImage(w, ht)
+			ui.PaintArt(name[4:], img)
+			h.save(img, name[4:])
+			continue
+		}
 		img := ebiten.NewImage(h.w, h.h)
 		if h.perf {
 			draw, err := ui.StageDrawer(name, h.w, h.h)
