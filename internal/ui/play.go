@@ -240,12 +240,15 @@ func (p *play) fates() {
 	for i, k := range s.Kept {
 		g := &s.W.Selves[i]
 		col := render.GhostColour(i)
-		if k.DiedAt >= 0 && tick == k.DiedAt+2 && g.Alive {
+		// A self that falls about when it fell last time met the same fate:
+		// only a real change is worth a word.
+		const same = 30
+		if k.DiedAt >= 0 && tick == k.DiedAt+same && g.Alive {
 			p.fx.pop(fmt.Sprintf("%d SAVED", i+1), g.P, col, true)
 			p.fx.ring(g.P, 2, 0.6, 1, col)
 			p.a.ears.ui("saved")
 		}
-		if !g.Alive && g.DiedAt == tick && k.DiedAt != tick {
+		if !g.Alive && g.DiedAt == tick && (k.DiedAt < 0 || tick < k.DiedAt-same || tick > k.DiedAt+same) {
 			p.fx.pop(fmt.Sprintf("%d FELL", i+1), g.P, render.Foe, true)
 			p.a.ears.ui("lost")
 		}

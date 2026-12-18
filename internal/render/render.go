@@ -2,6 +2,7 @@ package render
 
 import (
 	_ "embed"
+	"image"
 	"image/color"
 	"math"
 
@@ -297,7 +298,9 @@ func (r *Renderer) Draw(dst *ebiten.Image, sc *Scene) {
 		sceneImg.DrawRectShader(r.w, r.h, r.floorSh, o)
 		fo := &ebiten.DrawImageOptions{}
 		fo.GeoM.Translate(sx, sy)
-		sceneImg.DrawImage(r.floor, fo)
+		// Slabs stand up from the floor, but never past the edge of the world.
+		in := image.Rect(int(r.OX+r.Scale), int(r.OY+r.Scale), int(r.OX+r.Scale*(sim.GridW-1)+0.5), int(r.OY+r.Scale*(sim.GridH-1)+0.5))
+		sceneImg.SubImage(in).(*ebiten.Image).DrawImage(r.floor, fo)
 	}
 
 	r.light.Clear()
@@ -395,13 +398,27 @@ func (r *Renderer) drawDoorsAndPlates(dst *ebiten.Image, sc *Scene) {
 	s := r.Scale
 	for _, p := range w.Plates {
 		x, y := r.px(p.P)
-		a := 0.35
+		a := 0.55
 		if p.Pressed {
 			a = 1
-			put(r.light, r.sp.glow, x, y, s*2.2, 0, Steel.C(0.5), true)
+			put(r.light, r.sp.glow, x, y, s*2.6, 0, Steel.C(0.6), true)
+		} else {
+			// A slow breath, and a faint thread of light to the door it opens.
+			b := 0.5 + 0.5*math.Sin(sc.T*2.5)
+			put(r.light, r.sp.glow, x, y, s*1.6, 0, Steel.C(0.12+0.12*b), true)
+			if d, ok := r.doorOf(w.M, p.Link); ok {
+				dx, dy := r.px(d)
+				n := int(math.Hypot(dx-x, dy-y) / (s * 0.5))
+				for k := 1; k < n; k++ {
+					f := float64(k) / float64(n)
+					ph := math.Mod(f*float64(n)*0.25-sc.T*1.5, 1)
+					put(r.light, r.sp.disc, x+(dx-x)*f, y+(dy-y)*f, s*0.09, 0, Steel.C(0.08+0.22*ph*ph), true)
+				}
+			}
 		}
-		put(dst, r.sp.square, x, y, s*0.9, 0, Steel.C(a), false)
-		put(dst, r.sp.square, x, y, s*0.5, 0, Steel.C(a*0.6), false)
+		put(dst, r.sp.square, x, y, s*0.95, 0, Steel.C(a), false)
+		put(dst, r.sp.square, x, y, s*0.6, 0, hex(0x0a1220).C(0.9), false)
+		put(dst, r.sp.square, x, y, s*0.36, 0, Steel.C(a*0.8), false)
 	}
 	for y := 0; y < sim.GridH; y++ {
 		for x := 0; x < sim.GridW; x++ {
@@ -423,6 +440,24 @@ func (r *Renderer) drawDoorsAndPlates(dst *ebiten.Image, sc *Scene) {
 			}
 		}
 	}
+}
+
+// doorOf finds the middle of the door that plate link opens.
+func (r *Renderer) doorOf(m *sim.Map, link int) (sim.Vec, bool) {
+	var sum sim.Vec
+	n := 0
+	for y := 0; y < sim.GridH; y++ {
+		for x := 0; x < sim.GridW; x++ {
+			if m.Grid[y][x] == sim.Door && int(m.DoorOf[y][x]) == link {
+				sum = sum.Add(sim.Vec{X: float64(x) + 0.5, Y: float64(y) + 0.5})
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return sim.Vec{}, false
+	}
+	return sum.Mul(1 / float64(n)), true
 }
 
 func (r *Renderer) drawGhostLines(sc *Scene) {

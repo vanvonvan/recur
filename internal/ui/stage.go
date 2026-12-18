@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -41,6 +42,32 @@ func (p *play) keepWith(pl sim.Pilot) {
 }
 
 func (a *App) setup(name string) error {
+	// "at-2-4-310": level 2-4's solution, the last self live, at tick 310.
+	if rest, ok := strings.CutPrefix(name, "at-"); ok {
+		i := strings.LastIndex(rest, "-")
+		id, n := rest[:i], 0
+		fmt.Sscan(rest[i+1:], &n)
+		idx := -1
+		for j, l := range levels.All {
+			if l.ID == id {
+				idx = j
+			}
+		}
+		if idx < 0 {
+			return fmt.Errorf("no level %s", id)
+		}
+		a.startLevel(idx)
+		p := a.scr.(*play)
+		sol := levels.Solutions[id]
+		for _, pl := range sol[:len(sol)-1] {
+			p.keepWith(pl)
+		}
+		pl := sol[len(sol)-1]
+		p.s.SetRole(pl.Role)
+		p.drive(&pl, n)
+		p.msgT = 0
+		return nil
+	}
 	switch name {
 	case "select":
 		a.st.Levels["1-1"] = store.Best{Stars: 3, Selves: 1, Tick: 100}

@@ -29,6 +29,9 @@ type layout struct {
 func layoutFor(w, h int) layout {
 	W, H := float64(w), float64(h)
 	u := math.Min(W/1440, H/900)
+	// Below this, small print stops being readable: keep it, and let the
+	// arena give up the room.
+	u = math.Max(u, math.Min(0.82, math.Min(W/1100, H/640)))
 	l := layout{u: u, w: W, h: H}
 	l.top = rect{0, 0, W, 78 * u}
 	l.bottom = rect{0, H - 118*u, W, 118 * u}
@@ -111,7 +114,7 @@ func (p *play) drawLabels(dst *ebiten.Image, sc *render.Scene, lay layout) {
 		drawText(dst, label, x, y, 13*u, f, center, rgb(col, 1))
 	}
 	// Foes say what they are doing, in plain words, where the player looks.
-	if !sc.Ready {
+	if !sc.Ready && p.mode != mWin {
 		done := make([]bool, len(sc.W.Foes))
 		for i := range sc.W.Foes {
 			o := &sc.W.Foes[i]
