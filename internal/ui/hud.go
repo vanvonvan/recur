@@ -109,6 +109,17 @@ func (p *play) drawLabels(dst *ebiten.Image, sc *render.Scene, lay layout) {
 		drawText(dst, label, x+1, y+1, 13*u, f, center, color.RGBA{0, 0, 0, 200})
 		drawText(dst, label, x, y, 13*u, f, center, rgb(col, 1))
 	}
+	for _, q := range p.fx.pops {
+		x, y := r.ToScreen(q.p)
+		y -= r.Scale*1.6 + q.age*r.Scale*0.9
+		a := math.Min(1, (1.6-q.age)*2)
+		size, f := 13*u, medium
+		if q.big {
+			size, f = 19*u, bold
+		}
+		drawText(dst, q.text, x+1, y+1, size, f, center, color.RGBA{0, 0, 0, uint8(200 * a)})
+		drawText(dst, q.text, x, y, size, f, center, rgb(q.col, a))
+	}
 	// Before a loop starts, say how each kept self went last time.
 	if sc.Ready {
 		for i, g := range sc.Ghosts {

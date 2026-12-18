@@ -52,8 +52,9 @@ type play struct {
 	paused   bool
 }
 
-func newPlay(a *App, idx int) *play {
-	l := levels.All[idx]
+func newPlay(a *App, idx int) *play { return newPlayOf(a, idx, levels.All[idx]) }
+
+func newPlayOf(a *App, idx int, l *sim.Level) *play {
 	s, err := sim.NewSession(l)
 	if err != nil {
 		panic(err) // levels are tested
@@ -222,7 +223,33 @@ func (p *play) tick(si sim.Input) {
 	p.hist = append(p.hist, s.W.Clone())
 	p.fx.follow(s.W)
 	p.fx.events(s.W, s.Me())
+	p.fates()
 	p.a.ears.world(s.W, s.Me())
+}
+
+// fates tells the player when the past changed: a kept self that fell last
+// loop lives past that moment, or one that lived falls, or one goes another
+// way than it did.
+func (p *play) fates() {
+	s := p.s
+	tick := s.W.Tick - 1
+	for i, k := range s.Kept {
+		g := &s.W.Selves[i]
+		col := render.GhostColour(i)
+		if k.DiedAt >= 0 && tick == k.DiedAt+2 && g.Alive {
+			p.fx.pop(fmt.Sprintf("%d SAVED", i+1), g.P, col, true)
+			p.fx.ring(g.P, 2, 0.6, 1, col)
+			p.a.ears.ui("saved")
+		}
+		if !g.Alive && g.DiedAt == tick && k.DiedAt != tick {
+			p.fx.pop(fmt.Sprintf("%d FELL", i+1), g.P, render.Foe, true)
+			p.a.ears.ui("lost")
+		}
+		if s.Diverged[i] == tick && g.Alive && !(k.DiedAt >= 0 && tick >= k.DiedAt) {
+			p.fx.pop("changed", g.P, col, false)
+			p.fx.ring(g.P, 1.2, 0.4, 1, col)
+		}
+	}
 }
 
 func (p *play) afterTick() {

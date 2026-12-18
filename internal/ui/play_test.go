@@ -131,3 +131,54 @@ func TestWinRecordsStars(t *testing.T) {
 		t.Fatalf("recorded %+v", b)
 	}
 }
+
+// room is an open arena with things placed at cells, for tests.
+func room(roles []sim.Role, place map[[2]int]byte) *sim.Level {
+	rows := make([]string, sim.GridH)
+	for y := range rows {
+		b := make([]byte, sim.GridW)
+		for x := range b {
+			b[x] = '.'
+			if x == 0 || y == 0 || x == sim.GridW-1 || y == sim.GridH-1 {
+				b[x] = '#'
+			}
+			if c, ok := place[[2]int{x, y}]; ok {
+				b[x] = c
+			}
+		}
+		rows[y] = string(b)
+	}
+	return &sim.Level{ID: "t", Name: "Test", Slots: 3, Par: 2, ParTime: 9, Roles: roles, Rows: rows}
+}
+
+// When the present saves a ghost that fell last loop, the game says so.
+func TestSavedGhostIsAnnounced(t *testing.T) {
+	a := testApp(t)
+	place := map[[2]int]byte{{3, 10}: 'S', {28, 3}: 'C', {14, 10}: 't'}
+	for y := 8; y <= 12; y++ {
+		place[[2]int{11, y}] = '#'
+	}
+	a.scr = newPlayOf(a, 0, room([]sim.Role{sim.Blade}, place))
+	p := a.scr.(*play)
+	p.keepWith(sim.Pilot{Role: sim.Blade, Orders: []sim.Order{sim.Go(8.5, 18.5), sim.Wait(600)}})
+	if p.s.Kept[0].DiedAt < 0 {
+		t.Fatal("loop 1 self wasn't shot")
+	}
+	pl := sim.Pilot{Role: sim.Blade, Orders: []sim.Order{sim.Go(10.4, 7.5), sim.Go(11.6, 7.5), sim.Dash(14.5, 10.5)}}
+	p.s.Begin()
+	saw := false
+	for i := 0; i < sim.LoopTicks && p.s.Phase == sim.Playing; i++ {
+		p.tick(pl.Next(&p.s.W.Selves[1], p.s.W.Tick))
+		for _, q := range p.fx.pops {
+			if q.text == "1 SAVED" {
+				saw = true
+			}
+		}
+	}
+	if p.s.W.Foes[0].Alive || !p.s.W.Selves[0].Alive {
+		t.Fatal("the scripted loop didn't save the ghost")
+	}
+	if !saw {
+		t.Fatal("a saved ghost wasn't announced")
+	}
+}

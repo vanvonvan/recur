@@ -15,6 +15,7 @@ const trailLen = 16
 // fx is everything that is only for the eye: sparks, rings, trails, shake
 // and flashes, made from the world's events.
 type fx struct {
+	pops   []pop
 	parts  []render.Particle
 	rings  []render.Ring
 	trails [][]sim.Vec
@@ -26,10 +27,23 @@ type fx struct {
 	calm   bool
 }
 
+// pop is a word that floats up from where something happened.
+type pop struct {
+	text string
+	p    sim.Vec
+	col  render.RGB
+	age  float64
+	big  bool
+}
+
+func (f *fx) pop(text string, p sim.Vec, col render.RGB, big bool) {
+	f.pops = append(f.pops, pop{text: text, p: p, col: col, big: big})
+}
+
 func newFX() *fx { return &fx{rng: rand.New(rand.NewPCG(1, 2))} }
 
 func (f *fx) clear() {
-	f.parts, f.rings, f.trails = f.parts[:0], f.rings[:0], nil
+	f.parts, f.rings, f.trails, f.pops = f.parts[:0], f.rings[:0], nil, f.pops[:0]
 	f.shake, f.flashA, f.stop = 0, 0, 0
 }
 
@@ -169,6 +183,15 @@ func (f *fx) step() {
 		}
 	}
 	f.rings = f.rings[:n]
+	n = 0
+	for _, q := range f.pops {
+		q.age += dt
+		if q.age < 1.6 {
+			f.pops[n] = q
+			n++
+		}
+	}
+	f.pops = f.pops[:n]
 	f.shake *= 0.86
 	if f.shake < 0.005 {
 		f.shake = 0
