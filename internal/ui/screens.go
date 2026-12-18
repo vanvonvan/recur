@@ -95,6 +95,11 @@ func (s *title) startDemo() {
 func (s *title) update(in *input) {
 	s.t += dt
 	p := s.demo
+	// The loop behind the title rests while the window is in the background.
+	if !in.focused {
+		s.m.update(in, s.a)
+		return
+	}
 	p.t += dt
 	p.fx.step()
 	if p.s.Phase == sim.Playing {

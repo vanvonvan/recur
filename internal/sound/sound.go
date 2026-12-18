@@ -292,7 +292,7 @@ func (e *Engine) event(ev sim.Event, me int) {
 	}
 	switch ev.Kind {
 	case sim.EvDash:
-		e.add(voice{shape: sine, noise: 0.9, c0: 900, c1: 4200, slide: 0.12, q: 1.4, attack: 0.01, decay: 0.16, gain: 0.2 * far, pan: p})
+		e.add(voice{shape: sine, noise: 0.9, c0: 900, c1: 4200, slide: 0.12, q: 1.4, attack: 0.01, decay: 0.2, gain: 0.3 * far, pan: p})
 		e.add(voice{shape: sine, f0: 300, f1: 900, slide: 0.1, attack: 0.004, decay: 0.12, gain: 0.05 * far, pan: p})
 	case sim.EvBreak:
 		// A core breaking: struck glass on the chord, bright and long.
