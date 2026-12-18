@@ -93,7 +93,7 @@ cd Recur-*-linux-*/
 
 Recur needs a desktop with OpenGL. Without working sound it plays silently.
 
-<sub>TESTED-LINE</sub>
+<sub>Tested on an Apple Silicon Mac, with the Intel version started through Rosetta, and on Debian in a virtual machine without a graphics card: the ARM version natively and the x86-64 version under emulation, each started, played into a loop with keys, paused, muted and closed, with the settings saved.</sub>
 
 ## Build it yourself
 
