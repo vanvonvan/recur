@@ -608,3 +608,16 @@ func (w *World) TwinClock() int {
 	}
 	return TwinWindow - (w.Tick - w.twinFirst)
 }
+
+// Clone copies the world's state, for drawing it later (the rewind).
+func (w *World) Clone() *World {
+	c := *w
+	c.Selves = append([]Self(nil), w.Selves...)
+	c.Foes = append([]Foe(nil), w.Foes...)
+	c.Cores = append([]Core(nil), w.Cores...)
+	c.Bolts = append([]Bolt(nil), w.Bolts...)
+	c.Beacons = append([]Beacon(nil), w.Beacons...)
+	c.Plates = append([]Plate(nil), w.Plates...)
+	c.Events = nil
+	return &c
+}

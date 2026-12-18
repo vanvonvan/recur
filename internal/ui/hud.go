@@ -1,0 +1,379 @@
+package ui
+
+import (
+	"fmt"
+	"image/color"
+	"math"
+
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
+
+	"github.com/vanvonvan/recur/internal/render"
+	"github.com/vanvonvan/recur/internal/sim"
+)
+
+type rect struct{ x, y, w, h float64 }
+
+func (r rect) in(x, y float64) bool { return x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h }
+
+// layout is where each part of the play screen goes.
+type layout struct {
+	u      float64 // one design pixel (the design is 1440 by 900)
+	w, h   float64
+	top    rect
+	arena  rect
+	bottom rect
+}
+
+func layoutFor(w, h int) layout {
+	W, H := float64(w), float64(h)
+	u := math.Min(W/1440, H/900)
+	l := layout{u: u, w: W, h: H}
+	l.top = rect{0, 0, W, 78 * u}
+	l.bottom = rect{0, H - 118*u, W, 118 * u}
+	m := 18 * u
+	l.arena = rect{m, l.top.h + 4*u, W - 2*m, l.bottom.y - l.top.h - 8*u}
+	return l
+}
+
+// UI colours.
+var (
+	cText  = color.RGBA{0xe6, 0xee, 0xfc, 0xff}
+	cDim   = color.RGBA{0x7f, 0x93, 0xb5, 0xff}
+	cFaint = color.RGBA{0x3c, 0x4c, 0x6a, 0xff}
+	cPanel = color.RGBA{0x07, 0x0c, 0x16, 0xe8}
+	cLine  = color.RGBA{0x2a, 0x3c, 0x5c, 0xff}
+)
+
+func fillRect(dst *ebiten.Image, r rect, c color.Color) {
+	vector.FillRect(dst, float32(r.x), float32(r.y), float32(r.w), float32(r.h), c, false)
+}
+
+func strokeRect(dst *ebiten.Image, r rect, w float64, c color.Color) {
+	vector.StrokeRect(dst, float32(r.x), float32(r.y), float32(r.w), float32(r.h), float32(w), c, false)
+}
+
+func line(dst *ebiten.Image, x0, y0, x1, y1, w float64, c color.Color) {
+	vector.StrokeLine(dst, float32(x0), float32(y0), float32(x1), float32(y1), float32(w), c, true)
+}
+
+func circle(dst *ebiten.Image, x, y, r float64, c color.Color) {
+	vector.FillCircle(dst, float32(x), float32(y), float32(r), c, true)
+}
+
+func ring(dst *ebiten.Image, x, y, r, w float64, c color.Color) {
+	vector.StrokeCircle(dst, float32(x), float32(y), float32(r), float32(w), c, true)
+}
+
+func diamond(dst *ebiten.Image, x, y, r float64, c color.Color, filled bool, w float64) {
+	var p vector.Path
+	p.MoveTo(float32(x), float32(y-r))
+	p.LineTo(float32(x+r*0.8), float32(y))
+	p.LineTo(float32(x), float32(y+r))
+	p.LineTo(float32(x-r*0.8), float32(y))
+	p.Close()
+	if filled {
+		vector.FillPath(dst, &p, nil, &vector.DrawPathOptions{AntiAlias: true, ColorScale: scaleOf(c)})
+	} else {
+		vector.StrokePath(dst, &p, &vector.StrokeOptions{Width: float32(w), LineJoin: vector.LineJoinMiter}, &vector.DrawPathOptions{AntiAlias: true, ColorScale: scaleOf(c)})
+	}
+}
+
+func scaleOf(c color.Color) ebiten.ColorScale {
+	var s ebiten.ColorScale
+	s.ScaleWithColor(c)
+	return s
+}
+
+func rgb(c render.RGB, a float64) color.Color { return c.C(a) }
+
+func secs(tick int) string { return fmt.Sprintf("%.1f s", float64(tick)/sim.TPS) }
+
+// drawLabels writes who is who above the selves.
+func (p *play) drawLabels(dst *ebiten.Image, sc *render.Scene, lay layout) {
+	r := p.a.r
+	u := lay.u
+	for i := range sc.W.Selves {
+		me := &sc.W.Selves[i]
+		x, y := r.ToScreen(me.P.Add(sc.Shake))
+		y -= r.Scale * 0.95
+		col := render.SelfColour(i, sc.Me)
+		label := fmt.Sprint(i + 1)
+		f := semi
+		if i == sc.Me {
+			label = "YOU"
+		}
+		if !me.Alive {
+			col = render.RGB{R: col.R * 0.6, G: col.G * 0.6, B: col.B * 0.6}
+		}
+		drawText(dst, label, x+1, y+1, 13*u, f, center, color.RGBA{0, 0, 0, 200})
+		drawText(dst, label, x, y, 13*u, f, center, rgb(col, 1))
+	}
+	// Before a loop starts, say how each kept self went last time.
+	if sc.Ready {
+		for i, g := range sc.Ghosts {
+			if g.DiedAt < 0 || g.DiedAt >= len(g.Path) {
+				continue
+			}
+			x, y := r.ToScreen(g.Path[g.DiedAt])
+			t := fmt.Sprintf("%d fell at %s", i+1, secs(g.DiedAt))
+			drawText(dst, t, x, y+r.Scale*0.95, 12*u, medium, center, rgb(render.GhostColour(i), 0.9))
+		}
+	}
+}
+
+// drawHUD draws the bars above and below the arena.
+func (p *play) drawHUD(dst *ebiten.Image, lay layout) {
+	u := lay.u
+	s := p.s
+	w := s.W
+	if p.mode == mTake {
+		w = p.take
+	}
+	// Top: the level on the left, the loop's clock in the middle, cores on the right.
+	ty := lay.top.y + 46*u
+	drawSpaced(dst, "LEVEL "+p.l.ID, 30*u, ty-20*u, 12*u, medium, left, cDim)
+	drawText(dst, p.l.Name, 30*u, ty+8*u, 24*u, semi, left, cText)
+
+	// The clock: ten seconds, with marks where selves fell.
+	cw := math.Min(560*u, lay.w*0.4)
+	cx := lay.w/2 - cw/2
+	cy := ty
+	line(dst, cx, cy, cx+cw, cy, 3*u, cFaint)
+	for sec := 0; sec <= 10; sec++ {
+		x := cx + cw*float64(sec)/10
+		k := 5 * u
+		if sec%5 == 0 {
+			k = 9 * u
+		}
+		line(dst, x, cy-k, x, cy+k, 1.5*u, cLine)
+	}
+	f := float64(w.Tick) / sim.LoopTicks
+	if p.mode == mRewind {
+		f *= 1 - math.Min(1, p.modeT/rewindTime)
+	}
+	line(dst, cx, cy, cx+cw*f, cy, 3*u, rgb(render.Gold, 1))
+	circle(dst, cx+cw*f, cy, 6*u, rgb(render.Gold, 1))
+	for i, k := range s.Kept {
+		if k.DiedAt >= 0 && p.mode != mTake {
+			x := cx + cw*float64(k.DiedAt)/sim.LoopTicks
+			c := rgb(render.GhostColour(i), 0.9)
+			m := 5 * u
+			line(dst, x-m, cy-14*u-m, x+m, cy-14*u+m, 2*u, c)
+			line(dst, x-m, cy-14*u+m, x+m, cy-14*u-m, 2*u, c)
+		}
+	}
+	remain := sim.LoopTicks - w.Tick
+	drawText(dst, fmt.Sprintf("%.1f", float64(remain)/sim.TPS), cx+cw+16*u, cy+8*u, 22*u, semi, left, cText)
+	drawSpaced(dst, "LOOP", cx-16*u, cy+5*u, 12*u, medium, right, cDim)
+
+	// Cores.
+	total, broken := len(w.Cores), 0
+	for _, c := range w.Cores {
+		if c.Broken {
+			broken++
+		}
+	}
+	rx := lay.w - 30*u
+	drawText(dst, fmt.Sprintf("%d / %d", total-broken, total), rx, ty+8*u, 30*u, bold, right, cText)
+	drawSpaced(dst, "CORES LEFT", rx, ty-20*u, 12*u, medium, right, cDim)
+	dx := rx - textWidth(fmt.Sprintf("%d / %d", total-broken, total), 30*u, bold) - 22*u
+	for i := total - 1; i >= 0; i-- {
+		c := w.Cores[i]
+		if c.Broken {
+			diamond(dst, dx, ty-2*u, 9*u, rgb(render.CoreCol, 0.5), false, 1.5*u)
+		} else {
+			diamond(dst, dx, ty-2*u, 9*u, rgb(render.CoreHot, 1), true, 0)
+		}
+		dx -= 20 * u
+	}
+
+	if p.mode == mTake {
+		return
+	}
+	// Bottom: the selves, the roles, the keys.
+	by := lay.bottom.y
+	drawSpaced(dst, "SELVES", 30*u, by+28*u, 12*u, medium, left, cDim)
+	x := 40 * u
+	for i := 0; i < p.l.Slots; i++ {
+		y := by + 62*u
+		switch {
+		case i < len(s.Kept):
+			c := render.GhostColour(i)
+			circle(dst, x, y, 13*u, rgb(c, 1))
+			drawText(dst, fmt.Sprint(i+1), x, y+5*u, 14*u, bold, center, color.RGBA{4, 8, 16, 255})
+			drawText(dst, s.Kept[i].Role.String(), x, y+34*u, 11*u, medium, center, rgb(c, 0.9))
+		case i == len(s.Kept):
+			circle(dst, x, y, 13*u, rgb(render.Gold, 1))
+			ring(dst, x, y, 18*u, 2*u, rgb(render.Gold, 0.8))
+			drawText(dst, "YOU", x, y+34*u, 11*u, semi, center, rgb(render.Gold, 1))
+		default:
+			ring(dst, x, y, 12*u, 1.5*u, cFaint)
+		}
+		x += 50 * u
+	}
+	par := fmt.Sprintf("Par %d %s · %.1f s", p.l.Par, plural(p.l.Par, "self", "selves"), p.l.ParTime)
+	drawText(dst, par, 30*u, by+112*u, 12*u, regular, left, cDim)
+
+	if s.Phase == sim.Ready && p.mode == mPlay && len(p.l.Roles) > 1 {
+		p.drawRoleCards(dst, lay)
+	} else {
+		p.drawKeys(dst, lay)
+	}
+	if p.msgT > 0 && p.msg != "" {
+		a := math.Min(1, p.msgT*2)
+		y := lay.arena.y + 30*u
+		wdt := textWidth(p.msg, 17*u, medium) + 40*u
+		fillRect(dst, rect{lay.w/2 - wdt/2, y - 24*u, wdt, 36 * u}, color.RGBA{4, 8, 16, uint8(200 * a)})
+		drawText(dst, p.msg, lay.w/2, y, 17*u, medium, center, color.RGBA{0xe6, 0xee, 0xfc, uint8(255 * a)})
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+var roleBlurb = [sim.NumRoles]string{
+	"Dash to break cores and foes",
+	"Hold to raise a shield",
+	"Drop a beacon foes chase",
+	"Stun every foe nearby",
+}
+
+// roleCards are the role buttons shown before a loop starts.
+func (p *play) roleCards(lay layout) []rect {
+	u := lay.u
+	n := float64(len(p.l.Roles))
+	cw, gap := 200*u, 12*u
+	x := lay.w/2 - (cw*n+gap*(n-1))/2
+	out := make([]rect, len(p.l.Roles))
+	for i := range p.l.Roles {
+		out[i] = rect{x + float64(i)*(cw+gap), lay.bottom.y + 22*u, cw, 76 * u}
+	}
+	return out
+}
+
+func (p *play) roleAt(x, y float64) (sim.Role, bool) {
+	if len(p.l.Roles) < 2 {
+		return 0, false
+	}
+	lay := layoutFor(p.a.w, p.a.h)
+	for i, r := range p.roleCards(lay) {
+		if r.in(x, y) {
+			return p.l.Roles[i], true
+		}
+	}
+	return 0, false
+}
+
+func (p *play) drawRoleCards(dst *ebiten.Image, lay layout) {
+	u := lay.u
+	for i, r := range p.roleCards(lay) {
+		role := p.l.Roles[i]
+		on := role == p.s.Role
+		fillRect(dst, r, color.RGBA{8, 14, 26, 255})
+		if on {
+			strokeRect(dst, r, 2*u, rgb(render.Gold, 1))
+		} else {
+			strokeRect(dst, r, 1*u, cLine)
+		}
+		key := p.a.binds.short(actRole1 + action(role))
+		kc := cDim
+		nc := color.Color(cText)
+		if on {
+			kc = color.RGBA{0xff, 0xd9, 0x8a, 0xff}
+			nc = rgb(render.Gold, 1)
+		}
+		drawText(dst, key, r.x+16*u, r.y+30*u, 15*u, bold, left, kc)
+		drawText(dst, role.String(), r.x+40*u, r.y+30*u, 20*u, semi, left, nc)
+		drawText(dst, roleBlurb[role], r.x+16*u, r.y+58*u, 12.5*u, regular, left, cDim)
+	}
+	drawText(dst, "Choose this self's role, then move to begin", lay.w/2, lay.bottom.y+16*u, 12*u, regular, center, cDim)
+}
+
+func (p *play) drawKeys(dst *ebiten.Image, lay layout) {
+	u := lay.u
+	b := p.a.binds
+	act := "Dash"
+	switch p.s.Role {
+	case sim.Ward:
+		act = "Hold the ward"
+	case sim.Lure:
+		act = "Drop the lure"
+	case sim.Pulse:
+		act = "Pulse"
+	}
+	move := b.short(actUp) + b.short(actLeft) + b.short(actDown) + b.short(actRight)
+	rows := [][2]string{
+		{"Move", move},
+		{"Aim", "Mouse"},
+		{act, b.short(actAct)},
+		{"Retake", b.short(actRetake)},
+		{"Drop last self", b.short(actDrop)},
+		{"End loop", b.short(actEnd)},
+	}
+	x := lay.w / 2
+	total := 0.0
+	for _, r := range rows {
+		total += textWidth(r[1], 14*u, bold) + textWidth(r[0], 13*u, regular) + 34*u
+	}
+	x -= total / 2
+	y := lay.bottom.y + 64*u
+	for _, r := range rows {
+		kw := textWidth(r[1], 14*u, bold) + 14*u
+		fillRect(dst, rect{x, y - 18*u, kw, 26 * u}, color.RGBA{14, 22, 38, 255})
+		strokeRect(dst, rect{x, y - 18*u, kw, 26 * u}, 1*u, cLine)
+		drawText(dst, r[1], x+7*u, y, 14*u, bold, left, cText)
+		x += kw + 7*u
+		drawText(dst, r[0], x, y, 13*u, regular, left, cDim)
+		x += textWidth(r[0], 13*u, regular) + 20*u
+	}
+	role := fmt.Sprintf("This self: %s", p.s.Role)
+	drawText(dst, role, lay.w/2, lay.bottom.y+22*u, 13*u, semi, center, rgb(render.Gold, 0.9))
+}
+
+func drawRewindHUD(dst *ebiten.Image, lay layout, f float64) {
+	u := lay.u
+	a := math.Sin(math.Min(1, f) * math.Pi)
+	drawSpaced(dst, "REWIND", lay.w/2, lay.arena.y+lay.arena.h/2+16*u, 44*u, bold, center, color.RGBA{0xb8, 0xd4, 0xff, uint8(220 * a)})
+}
+
+func (p *play) drawResults(dst *ebiten.Image, lay layout) {
+	u := lay.u
+	a := math.Min(1, (p.modeT-1.0)*3)
+	fillRect(dst, rect{0, 0, lay.w, lay.h}, color.RGBA{2, 4, 8, uint8(150 * a)})
+	pw, ph := 520*u, 330*u
+	r := rect{lay.w/2 - pw/2, lay.h/2 - ph/2, pw, ph}
+	fillRect(dst, r, cPanel)
+	strokeRect(dst, r, 1.5*u, rgb(render.CoreCol, 0.6))
+	cx := lay.w / 2
+	drawSpaced(dst, "EVERY CORE BROKEN", cx, r.y+56*u, 26*u, bold, center, cText)
+	for i := 0; i < 3; i++ {
+		x := cx + float64(i-1)*56*u
+		if i < p.stars {
+			diamond(dst, x, r.y+112*u, 20*u, rgb(render.CoreHot, 1), true, 0)
+		} else {
+			diamond(dst, x, r.y+112*u, 20*u, rgb(render.CoreCol, 0.5), false, 2*u)
+		}
+	}
+	got := fmt.Sprintf("%d %s · last core at %s", p.selves, plural(p.selves, "self", "selves"), secs(p.wonTick))
+	drawText(dst, got, cx, r.y+172*u, 20*u, semi, center, cText)
+	par := fmt.Sprintf("Second star: %d %s or fewer. Third star: and by %.1f s.", p.l.Par, plural(p.l.Par, "self", "selves"), p.l.ParTime)
+	drawText(dst, par, cx, r.y+202*u, 13*u, regular, center, cDim)
+	if p.best {
+		drawText(dst, "Your best on this level", cx, r.y+228*u, 13*u, semi, center, rgb(render.Gold, 1))
+	}
+	hint := fmt.Sprintf("Enter: next level    %s: play again    T: watch the take", p.a.binds.short(actRetake))
+	drawText(dst, hint, cx, r.y+290*u, 14*u, medium, center, cText)
+}
+
+func (p *play) drawTakeHUD(dst *ebiten.Image, lay layout) {
+	u := lay.u
+	drawSpaced(dst, "THE TAKE", lay.w/2, lay.bottom.y+50*u, 22*u, bold, center, cText)
+	drawText(dst, "Every self of the winning loop, at half speed. Enter to go back.", lay.w/2, lay.bottom.y+80*u, 13*u, regular, center, cDim)
+}
+
+func ebitenRGBA(r, g, b uint8) color.Color { return color.RGBA{r, g, b, 255} }

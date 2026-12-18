@@ -1,5 +1,4 @@
-// Package store keeps Sigil's settings, codex, records and the run in
-// progress in one JSON file.
+// Package store keeps Recur's settings and progress in one JSON file.
 package store
 
 import (
@@ -9,16 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"time"
-
-	"github.com/vanvonvan/recur/internal/rules"
 )
 
-// Daily is the best try at a day's page.
-type Daily struct {
-	Score int  `json:"score"`
-	Won   bool `json:"won"`
-	Tries int  `json:"tries"`
+// Best is the best clear of one level.
+type Best struct {
+	Stars  int `json:"stars"`
+	Selves int `json:"selves"`
+	Tick   int `json:"tick"` // when the last core broke
 }
 
 // Data is everything that is saved.
@@ -27,22 +23,15 @@ type Data struct {
 	Volume     float64             `json:"volume"` // 0 to 1
 	Muted      bool                `json:"muted"`
 	NoMusic    bool                `json:"noMusic"`
-	Calm       bool                `json:"calm"` // fewer flashes
-	NoHints    bool                `json:"noHints"`
+	Calm       bool                `json:"calm"` // fewer flashes and shakes
+	NoCoach    bool                `json:"noCoach"`
 	Fullscreen bool                `json:"fullscreen"`
 	Width      int                 `json:"width,omitempty"`
 	Height     int                 `json:"height,omitempty"`
 	SeenHelp   bool                `json:"seenHelp"`
 	Controls   map[string][]string `json:"controls,omitempty"`
-
-	Known [rules.NumSigils]bool `json:"known"` // the codex
-	Run   *rules.Run            `json:"run,omitempty"`
-
-	Runs      int              `json:"runs"`
-	Wins      int              `json:"wins"`
-	Best      int              `json:"best"` // best score
-	BestFloor int              `json:"bestFloor"`
-	Days      map[string]Daily `json:"days,omitempty"`
+	Levels     map[string]Best     `json:"levels,omitempty"`
+	Last       string              `json:"last,omitempty"` // the level played last
 }
 
 const version = 1
@@ -53,21 +42,21 @@ type Store struct {
 	path string
 }
 
-// Path returns where the file is kept. SIGIL_DATA overrides the folder.
+// Path returns where the file is kept. RECUR_DATA overrides the folder.
 func Path() (string, error) {
-	if dir := os.Getenv("SIGIL_DATA"); dir != "" {
-		return filepath.Join(dir, "sigil.json"), nil
+	if dir := os.Getenv("RECUR_DATA"); dir != "" {
+		return filepath.Join(dir, "recur.json"), nil
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "Sigil", "sigil.json"), nil
+	return filepath.Join(dir, "Recur", "recur.json"), nil
 }
 
 // Fresh returns a store with default settings that saves to path ("" never saves).
 func Fresh(path string) *Store {
-	return &Store{path: path, Data: Data{Version: version, Volume: 0.8, Days: map[string]Daily{}}}
+	return &Store{path: path, Data: Data{Version: version, Volume: 0.8, Levels: map[string]Best{}}}
 }
 
 // Open reads the file. It always returns a usable store. A damaged file is
@@ -83,18 +72,18 @@ func Open(path string) (*Store, error) {
 	}
 	if err != nil {
 		s.path = ""
-		return s, fmt.Errorf("Your saved game can't be read, so nothing will be saved this time.")
+		return s, fmt.Errorf("Your saved progress can't be read, so nothing will be saved this time.")
 	}
 	if err := json.Unmarshal(raw, &s.Data); err != nil {
 		s = Fresh(path)
 		if os.Rename(path, path+".damaged") != nil {
 			s.path = ""
 		}
-		return s, fmt.Errorf("Your saved game was damaged, so Sigil is starting fresh. The old file was kept beside the new one.")
+		return s, fmt.Errorf("Your saved progress was damaged, so Recur is starting fresh. The old file was kept beside the new one.")
 	}
 	if s.Version > version {
 		s.path = ""
-		return s, fmt.Errorf("Your saved game is from a newer Sigil. It won't be changed.")
+		return s, fmt.Errorf("Your saved progress is from a newer Recur. It won't be changed.")
 	}
 	s.tidy()
 	return s, nil
@@ -109,42 +98,34 @@ func (s *Store) tidy() {
 	if s.Width < 0 || s.Height < 0 || s.Width > 20000 || s.Height > 20000 {
 		s.Width, s.Height = 0, 0
 	}
-	if s.Days == nil {
-		s.Days = map[string]Daily{}
+	if s.Levels == nil {
+		s.Levels = map[string]Best{}
 	}
-	if r := s.Run; r != nil && !r.Valid() {
-		s.Run = nil
+	for id, b := range s.Levels {
+		if b.Stars < 1 || b.Stars > 3 || b.Selves < 1 || b.Tick < 0 {
+			delete(s.Levels, id)
+		}
 	}
 }
 
-// EndRun records a finished run and forgets it.
-func (s *Store) EndRun(r *rules.Run) {
-	s.Runs++
-	if r.Won {
-		s.Wins++
+// Record keeps a clear if it beats the best one, and reports whether it did.
+func (s *Store) Record(id string, b Best) bool {
+	old, ok := s.Levels[id]
+	better := !ok || b.Stars > old.Stars ||
+		b.Stars == old.Stars && (b.Selves < old.Selves || b.Selves == old.Selves && b.Tick < old.Tick)
+	if better {
+		s.Levels[id] = b
 	}
-	s.Best = max(s.Best, r.Score())
-	s.BestFloor = max(s.BestFloor, r.Act*rules.Floors+r.Floor+1)
-	for i, k := range r.Known {
-		s.Known[i] = s.Known[i] || k
+	return better
+}
+
+// Stars is the number of stars won over all levels.
+func (s *Store) Stars() int {
+	n := 0
+	for _, b := range s.Levels {
+		n += b.Stars
 	}
-	if r.Daily != "" {
-		d := s.Days[r.Daily]
-		d.Tries++
-		d.Score = max(d.Score, r.Score())
-		d.Won = d.Won || r.Won
-		s.Days[r.Daily] = d
-		for len(s.Days) > 60 {
-			first := ""
-			for k := range s.Days {
-				if first == "" || k < first {
-					first = k
-				}
-			}
-			delete(s.Days, first)
-		}
-	}
-	s.Run = nil
+	return n
 }
 
 // Save writes the file. It writes a new file and swaps it in, so a crash
@@ -166,6 +147,3 @@ func (s *Store) Save() error {
 	}
 	return os.Rename(tmp, s.path)
 }
-
-// Today is the date in the form records use.
-func Today(t time.Time) string { return t.Format("2006-01-02") }
