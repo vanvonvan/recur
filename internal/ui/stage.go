@@ -80,7 +80,9 @@ func (a *App) setupOnly(name string) error {
 		}
 		pl := sol[len(sol)-1]
 		p.s.SetRole(pl.Role)
-		p.drive(&pl, n)
+		if n > 0 {
+			p.drive(&pl, n)
+		}
 		p.msgT = 0
 		return nil
 	}

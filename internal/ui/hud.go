@@ -158,6 +158,10 @@ func (p *play) drawLabels(dst *ebiten.Image, sc *render.Scene, lay layout) {
 		drawText(dst, q.text, x+1, y+1, size, f, center, color.RGBA{0, 0, 0, uint8(200 * a)})
 		drawText(dst, q.text, x, y, size, f, center, rgb(q.col, a))
 	}
+	// Before a loop starts, name everything in the room, quietly.
+	if sc.Ready {
+		p.drawNames(dst, sc, u)
+	}
 	// Before a loop starts, say how each kept self went last time.
 	if sc.Ready {
 		for i, g := range sc.Ghosts {
@@ -214,7 +218,9 @@ func (p *play) drawHUD(dst *ebiten.Image, lay layout) {
 		}
 	}
 	remain := sim.LoopTicks - w.Tick
-	drawText(dst, fmt.Sprintf("%.1f", float64(remain)/sim.TPS), cx+cw+16*u, cy+8*u, 22*u, semi, left, cText)
+	rt := fmt.Sprintf("%.1f", float64(remain)/sim.TPS)
+	drawText(dst, rt, cx+cw+16*u, cy+8*u, 22*u, semi, left, cText)
+	drawText(dst, "s left", cx+cw+22*u+textWidth(rt, 22*u, semi), cy+8*u, 13*u, regular, left, cDim)
 	drawSpaced(dst, "LOOP", cx-16*u, cy+5*u, 12*u, medium, right, cDim)
 
 	// Cores.
@@ -550,4 +556,69 @@ func moveKeys(b binds) string {
 		return k
 	}
 	return b.short(actUp) + ", " + b.short(actLeft) + ", " + b.short(actDown) + ", " + b.short(actRight)
+}
+
+// drawNames writes what each thing in the arena is, under it, while the
+// player looks the room over before a loop.
+func (p *play) drawNames(dst *ebiten.Image, sc *render.Scene, u float64) {
+	r := p.a.r
+	put := func(at sim.Vec, below float64, name string, col render.RGB) {
+		x, y := r.ToScreen(at)
+		drawText(dst, name, x, y+r.Scale*below+4*u, 11*u, medium, center, col.C(0.7))
+	}
+	w := sc.W
+	for _, c := range w.Cores {
+		if c.Broken {
+			continue
+		}
+		name := "CORE"
+		if c.Kind == sim.KTwin {
+			name = "TWIN CORE"
+		}
+		put(c.P, 0.8, name, render.CoreHot)
+	}
+	for i := range w.Foes {
+		o := &w.Foes[i]
+		if !o.Alive {
+			continue
+		}
+		name := map[sim.Kind]string{sim.KTurret: "TURRET", sim.KHunter: "HUNTER", sim.KSentinel: "SENTINEL", sim.KSweeper: "BEAM"}[o.Kind]
+		put(o.P, 0.85, name, render.Foe)
+	}
+	for _, pl := range w.Plates {
+		put(pl.P, 0.6, "PLATE", render.Steel)
+	}
+	// One name for each run of mirror or door cells.
+	named := map[[2]int]bool{}
+	for y := 0; y < sim.GridH; y++ {
+		for x := 0; x < sim.GridW; x++ {
+			c := w.M.Grid[y][x]
+			if (c != sim.Mirror && c != sim.Door) || named[[2]int{x, y}] {
+				continue
+			}
+			// Flood the run so it is named once.
+			stack, cells := [][2]int{{x, y}}, 0
+			var sum sim.Vec
+			maxY := 0
+			for len(stack) > 0 {
+				q := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				if q[0] < 0 || q[1] < 0 || q[0] >= sim.GridW || q[1] >= sim.GridH || named[q] || w.M.Grid[q[1]][q[0]] != c {
+					continue
+				}
+				named[q] = true
+				cells++
+				maxY = max(maxY, q[1])
+				sum = sum.Add(sim.Vec{X: float64(q[0]) + 0.5, Y: float64(q[1]) + 0.5})
+				stack = append(stack, [2]int{q[0] + 1, q[1]}, [2]int{q[0] - 1, q[1]}, [2]int{q[0], q[1] + 1}, [2]int{q[0], q[1] - 1})
+			}
+			name := "MIRROR"
+			if c == sim.Door {
+				name = "DOOR"
+			}
+			at := sum.Mul(1 / float64(cells))
+			at.Y = float64(maxY) + 1.2
+			put(at, 0, name, render.Steel)
+		}
+	}
 }

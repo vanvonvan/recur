@@ -23,7 +23,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/exp/vmhost"
 
-		"github.com/vanvonvan/recur/internal/store"
+	"github.com/vanvonvan/recur/internal/store"
 )
 
 const width, height = 1280, 800
