@@ -268,7 +268,14 @@ func (p *play) tick(si sim.Input) {
 	if me := &s.W.Selves[s.Me()]; !me.Alive && me.DiedAt == s.W.Tick-1 {
 		p.say(fmt.Sprintf("You were %s. %s ends the loop early, %s starts it again.", strings.ToLower(diedBy(me.DiedBy)), p.a.binds.short(actEnd), p.a.binds.short(actRetake)), 6)
 	}
-	p.a.ears.world(s.W, s.Me())
+	if p.demoPilot != nil {
+		// The title's loop plays its music, but not its sounds.
+		quiet := *s.W
+		quiet.Events = nil
+		p.a.ears.world(&quiet, s.Me())
+	} else {
+		p.a.ears.world(s.W, s.Me())
+	}
 }
 
 // fates tells the player when the past changed: a kept self that fell last

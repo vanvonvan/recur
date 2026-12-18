@@ -8,6 +8,8 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 
+	"github.com/vanvonvan/recur/internal/sound"
+	"github.com/vanvonvan/recur/internal/speaker"
 	"github.com/vanvonvan/recur/internal/store"
 	"github.com/vanvonvan/recur/internal/ui"
 )
@@ -35,7 +37,13 @@ func main() {
 	} else {
 		st, startErr = store.Open(path)
 	}
-	if err := ebiten.RunGame(ui.NewApp(st, nil, startErr)); err != nil {
+	ui.Version = Version
+	eng := sound.New(1)
+	var ears ui.Ears = eng
+	if err := speaker.Start(eng, sound.Rate, "Recur"); err != nil {
+		ears = nil // no sound device: play silently
+	}
+	if err := ebiten.RunGame(ui.NewApp(st, ears, startErr)); err != nil {
 		fmt.Fprintln(os.Stderr, "Recur stopped:", err)
 		os.Exit(1)
 	}

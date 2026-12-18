@@ -45,6 +45,7 @@ type Ears interface {
 	UI(name string)
 	World(w *sim.World, me int)
 	SetMaster(v float64)
+	SetMusic(on bool)
 }
 
 type earsOrDeaf struct{ e Ears }
@@ -138,6 +139,7 @@ func (a *App) applySound() {
 	}
 	if a.ears.e != nil {
 		a.ears.e.SetMaster(v)
+		a.ears.e.SetMusic(!a.st.NoMusic)
 	}
 }
 
