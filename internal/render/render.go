@@ -1,6 +1,7 @@
 package render
 
 import (
+	_ "embed"
 	"image/color"
 	"math"
 
@@ -59,54 +60,83 @@ type Ring struct {
 type GhostLine struct {
 	Path   []sim.Vec
 	DiedAt int
+	DiedBy sim.Kind
 }
 
 // Scene is everything one frame shows.
 type Scene struct {
-	W      *sim.World
-	Me     int // the current self, or -1 when watching
-	Trails [][]sim.Vec
-	Ghosts []GhostLine
-	Ready  bool
-	T      float64 // seconds, for things that breathe
-	Parts  []Particle
-	Rings  []Ring
-	Shake  sim.Vec // units
-	Flash  RGB     // a tint over everything, fading
-	FlashA float64
-	Calm   bool // fewer flashes
-	Dim    float64
+	W        *sim.World
+	Me       int // the current self, or -1 when watching
+	Trails   [][]sim.Vec
+	Ghosts   []GhostLine
+	Ready    bool
+	T        float64 // seconds, for things that breathe
+	Parts    []Particle
+	Rings    []Ring
+	Shake    sim.Vec // units
+	Flash    RGB     // a tint over everything, fading
+	FlashA   float64
+	Calm     bool // fewer flashes
+	Dim      float64
+	Progress float64 // how much of the loop has run, for the clock ring
+	Rewind   float64 // 0 to 1 while the world runs backward
+	Hurt     float64 // 0 to 1 just after you fall
+}
+
+//go:embed floor.kage
+var floorSrc []byte
+
+//go:embed catch.kage
+var catchSrc []byte
+
+//go:embed post.kage
+var postSrc []byte
+
+func mustShader(src []byte) *ebiten.Shader {
+	s, err := ebiten.NewShader(src)
+	if err != nil {
+		panic(err) // the shaders are part of the program
+	}
+	return s
 }
 
 // Renderer draws scenes into a rectangle of the window.
 type Renderer struct {
-	sp               *sprites
-	w, h             int
-	Scale, OX, OY    float64 // pixels per unit and where the arena's corner is
-	floor            *ebiten.Image
-	floorMap         *sim.Map
-	light, half, qtr *ebiten.Image
-	eighth           *ebiten.Image
-	areaX, areaY     float64
-	areaW, areaH     float64
+	sp                       *sprites
+	floorSh, catchSh, postSh *ebiten.Shader
+	w, h                     int
+	Scale, OX, OY            float64       // pixels per unit and where the arena's corner is
+	floor                    *ebiten.Image // walls and their shadows, painted once per map and size
+	mask                     *ebiten.Image // where the walls' tops are
+	floorMap                 *sim.Map
+	scene                    *ebiten.Image
+	light, half, qtr         *ebiten.Image
+	eighth, blur             *ebiten.Image
 }
 
 // New makes a renderer.
-func New() *Renderer { return &Renderer{sp: newSprites()} }
+func New() *Renderer {
+	return &Renderer{sp: newSprites(), floorSh: mustShader(floorSrc), catchSh: mustShader(catchSrc), postSh: mustShader(postSrc)}
+}
 
 // Fit places the arena in the rectangle x, y, w, h of a window sized ww by wh.
 func (r *Renderer) Fit(ww, wh int, x, y, w, h float64) {
-	s := math.Floor(math.Min(w/sim.GridW, h/sim.GridH)*4) / 4
-	ox := math.Round(x + (w-s*sim.GridW)/2)
-	oy := math.Round(y + (h-s*sim.GridH)/2)
+	// The border cells are the edge of the world and are not shown, so the
+	// playable glass inside them fills the rectangle.
+	const iw, ih = sim.GridW - 2, sim.GridH - 2
+	s := math.Floor(math.Min(w/iw, h/ih)*4) / 4
+	ox := math.Round(x+(w-s*iw)/2) - s
+	oy := math.Round(y+(h-s*ih)/2) - s
 	if ww != r.w || wh != r.h || s != r.Scale || ox != r.OX || oy != r.OY {
 		r.w, r.h, r.Scale, r.OX, r.OY = ww, wh, s, ox, oy
-		r.floor = nil
-		for _, img := range []*ebiten.Image{r.light, r.half, r.qtr, r.eighth} {
+		for _, img := range []*ebiten.Image{r.light, r.half, r.qtr, r.eighth, r.blur, r.scene, r.floor, r.mask} {
 			if img != nil {
 				img.Deallocate()
 			}
 		}
+		r.floor, r.mask = nil, nil
+		r.scene = ebiten.NewImage(ww, wh)
+		r.blur = ebiten.NewImage(ww, wh)
 		r.light = ebiten.NewImage(ww, wh)
 		r.half = ebiten.NewImage(max(1, ww/2), max(1, wh/2))
 		r.qtr = ebiten.NewImage(max(1, ww/4), max(1, wh/4))
@@ -129,53 +159,22 @@ func (r *Renderer) ToWorld(x, y float64) sim.Vec {
 
 const wallHeight = 0.32 // how far walls stand up, in units, drawn upward
 
-// paintFloor draws the glass, the grid and the walls once per map and size.
+// paintFloor draws the walls once per map and size: slabs of frosted
+// glass standing on the floor, with their shadows, and a mask of their tops
+// for the light to catch.
 func (r *Renderer) paintFloor(m *sim.Map) {
 	if r.floor != nil && r.floorMap == m {
 		return
 	}
 	if r.floor == nil {
 		r.floor = ebiten.NewImage(r.w, r.h)
+		r.mask = ebiten.NewImage(r.w, r.h)
 	}
 	r.floorMap = m
 	f := r.floor
 	f.Clear()
+	r.mask.Clear()
 	s := r.Scale
-	aw, ah := s*sim.GridW, s*sim.GridH
-	// The glass: lit from the middle, darker to the edges.
-	steps := 24
-	for i := steps; i >= 1; i-- {
-		t := float64(i) / float64(steps)
-		col := Ink.Lerp(Glass.Lerp(hex(0x101b2f), 0.6), 1-t*t)
-		cx, cy := r.OX+aw/2, r.OY+ah/2
-		put(f, r.sp.disc, cx, cy, math.Max(aw, ah)*1.25*t, 0, col.C(1), false)
-	}
-	// Grid: fine lines each cell, a little brighter every fourth.
-	for x := 0; x <= sim.GridW; x++ {
-		a := 0.05
-		if x%4 == 0 {
-			a = 0.1
-		}
-		X := float32(r.OX + float64(x)*s)
-		vector.StrokeLine(f, X, float32(r.OY), X, float32(r.OY+ah), 1, hex(0x5d86c9).C(a), false)
-	}
-	for y := 0; y <= sim.GridH; y++ {
-		a := 0.05
-		if y%4 == 0 {
-			a = 0.1
-		}
-		Y := float32(r.OY + float64(y)*s)
-		vector.StrokeLine(f, float32(r.OX), Y, float32(r.OX+aw), Y, 1, hex(0x5d86c9).C(a), false)
-	}
-	// Small crosses where the major lines meet.
-	for y := 0; y <= sim.GridH; y += 4 {
-		for x := 0; x <= sim.GridW; x += 4 {
-			X, Y := float32(r.OX+float64(x)*s), float32(r.OY+float64(y)*s)
-			k := float32(s * 0.12)
-			vector.StrokeLine(f, X-k, Y, X+k, Y, 1, hex(0x8fb4e6).C(0.25), true)
-			vector.StrokeLine(f, X, Y-k, X, Y+k, 1, hex(0x8fb4e6).C(0.25), true)
-		}
-	}
 	solid := func(x, y int) bool {
 		if x < 0 || y < 0 || x >= sim.GridW || y >= sim.GridH {
 			return true
@@ -183,64 +182,94 @@ func (r *Renderer) paintFloor(m *sim.Map) {
 		c := m.Grid[y][x]
 		return c == sim.Wall || c == sim.Mirror
 	}
+	// The border is the edge of the world, not a wall: it is drawn as a rim.
+	border := func(x, y int) bool { return x <= 0 || y <= 0 || x >= sim.GridW-1 || y >= sim.GridH-1 }
+	slab := func(x, y int) bool { return solid(x, y) && !border(x, y) }
 	h := wallHeight * s
-	// Shadows on the floor to the south-east of every wall.
+	X := func(x int) float32 { return float32(r.OX + float64(x)*s) }
+	Y := func(y int) float32 { return float32(r.OY + float64(y)*s) }
+	// Soft shadows on the floor, cast down and to the right.
 	for y := 0; y < sim.GridH; y++ {
 		for x := 0; x < sim.GridW; x++ {
-			if solid(x, y) {
-				X, Y := float32(r.OX+float64(x)*s), float32(r.OY+float64(y)*s)
-				vector.FillRect(f, X+float32(s*0.15), Y+float32(s*0.2), float32(s), float32(s), color.RGBA{0, 0, 0, 90}, false)
+			if !slab(x, y) {
+				continue
+			}
+			for k := 3; k >= 1; k-- {
+				o := float32(s * 0.12 * float64(k))
+				vector.FillRect(f, X(x)+o*0.6, Y(y)+o, float32(s), float32(s), color.RGBA{0, 0, 0, uint8(40 + 10*(3-k))}, false)
 			}
 		}
 	}
-	// Sides, then tops, so neighbouring walls join up.
+	// The front faces of the slabs, where the floor below is open.
 	for y := 0; y < sim.GridH; y++ {
 		for x := 0; x < sim.GridW; x++ {
-			if !solid(x, y) || solid(x, y+1) {
+			if !slab(x, y) || solid(x, y+1) {
 				continue
 			}
-			X, Y := float32(r.OX+float64(x)*s), float32(r.OY+float64(y+1)*s)
-			side := hex(0x16213a)
+			side, edge := hex(0x0f1a2e), hex(0x5d86c9)
 			if m.Grid[y][x] == sim.Mirror {
-				side = hex(0x243a52)
+				side, edge = hex(0x1d3550), hex(0xbfe4ff)
 			}
-			vector.FillRect(f, X, Y-float32(h), float32(s), float32(h), side.C(1), false)
-			vector.StrokeLine(f, X, Y-0.5, X+float32(s), Y-0.5, 1, hex(0x5d86c9).C(0.35), false)
+			top := Y(y+1) - float32(h)
+			vector.FillRect(f, X(x), top, float32(s), float32(h), side.C(1), false)
+			// The glass's thickness catches a line of light along its foot.
+			vector.FillRect(f, X(x), Y(y+1)-1.5, float32(s), 1.5, edge.C(0.45), false)
 		}
 	}
+	// The tops: frosted glass, lit from the upper left, edged in light.
 	for y := 0; y < sim.GridH; y++ {
 		for x := 0; x < sim.GridW; x++ {
-			if !solid(x, y) {
+			if !slab(x, y) {
 				continue
 			}
-			X, Y := float32(r.OX+float64(x)*s), float32(r.OY+float64(y)*s-h)
-			top := hex(0x1c2944)
-			if m.Grid[y][x] == sim.Mirror {
-				top = hex(0x3e5f80)
+			x0, y0 := X(x), Y(y)-float32(h)
+			mirror := m.Grid[y][x] == sim.Mirror
+			a, b := hex(0x22324f), hex(0x18243b)
+			if mirror {
+				a, b = hex(0x6d8fb3), hex(0x3a5776)
 			}
-			vector.FillRect(f, X, Y, float32(s)+0.5, float32(s)+0.5, top.C(1), false)
-			edge := hex(0x7fa6e0).C(0.55)
-			if m.Grid[y][x] == sim.Mirror {
-				edge = hex(0xd8f0ff).C(0.9)
-				vector.StrokeLine(f, X+float32(s*0.2), Y+float32(s*0.8), X+float32(s*0.8), Y+float32(s*0.2), float32(math.Max(1, s*0.06)), hex(0xffffff).C(0.35), true)
+			// A gradient by position in the arena, so long walls shade evenly.
+			t := (float64(x)/sim.GridW + float64(y)/sim.GridH) / 2
+			vector.FillRect(f, x0, y0, float32(s)+0.5, float32(s)+0.5, a.Lerp(b, t).C(0.82), false)
+			vector.FillRect(r.mask, x0, y0, float32(s)+0.5, float32(s)+0.5, color.White, false)
+			if mirror {
+				// A diagonal sheen.
+				vector.StrokeLine(f, x0+float32(s*0.15), y0+float32(s*0.85), x0+float32(s*0.85), y0+float32(s*0.15), float32(math.Max(1, s*0.08)), hex(0xffffff).C(0.35), true)
+				vector.StrokeLine(f, x0+float32(s*0.45), y0+float32(s*0.85), x0+float32(s*0.85), y0+float32(s*0.45), float32(math.Max(1, s*0.04)), hex(0xffffff).C(0.2), true)
+			}
+			edge := hex(0x8fb4e6).C(0.6)
+			hi := hex(0xd0e4ff).C(0.75)
+			if mirror {
+				edge, hi = hex(0xd8f0ff).C(0.9), hex(0xffffff).C(1)
 			}
 			w := float32(math.Max(1, s*0.05))
 			if !solid(x, y-1) {
-				vector.StrokeLine(f, X, Y+w/2, X+float32(s), Y+w/2, w, edge, false)
+				vector.FillRect(f, x0, y0, float32(s)+0.5, w, hi, false)
 			}
 			if !solid(x-1, y) {
-				vector.StrokeLine(f, X+w/2, Y, X+w/2, Y+float32(s), w, edge, false)
+				vector.FillRect(f, x0, y0, w, float32(s)+0.5, hi, false)
 			}
 			if !solid(x+1, y) {
-				vector.StrokeLine(f, X+float32(s)-w/2, Y, X+float32(s)-w/2, Y+float32(s), w, edge, false)
+				vector.FillRect(f, x0+float32(s)-w, y0, w, float32(s)+0.5, edge, false)
 			}
 			if !solid(x, y+1) {
-				vector.StrokeLine(f, X, Y+float32(s)-w/2, X+float32(s), Y+float32(s)-w/2, w, edge, false)
+				vector.FillRect(f, x0, y0+float32(s)-w, float32(s)+0.5, w, edge, false)
 			}
 		}
 	}
-	// The arena's frame.
-	vector.StrokeRect(f, float32(r.OX)-1, float32(r.OY)-1, float32(aw)+2, float32(ah)+2, 2, hex(0x7fa6e0).C(0.3), false)
+}
+
+// rim draws the edge of the world: a line of light round the playable
+// glass, and darkness beyond it.
+func (r *Renderer) rim(dst *ebiten.Image) {
+	s := r.Scale
+	x0, y0 := float32(r.OX+s), float32(r.OY+s)
+	w, h := float32(s*(sim.GridW-2)), float32(s*(sim.GridH-2))
+	vector.StrokeRect(dst, x0, y0, w, h, float32(math.Max(1.5, s*0.06)), hex(0x8fb4e6).C(0.55), true)
+	bar(r.light, r.sp.line, float64(x0), float64(y0), float64(x0+w), float64(y0), s*0.5, hex(0x5d86c9).C(0.25), true)
+	bar(r.light, r.sp.line, float64(x0), float64(y0+h), float64(x0+w), float64(y0+h), s*0.5, hex(0x5d86c9).C(0.25), true)
+	bar(r.light, r.sp.line, float64(x0), float64(y0), float64(x0), float64(y0+h), s*0.5, hex(0x5d86c9).C(0.25), true)
+	bar(r.light, r.sp.line, float64(x0+w), float64(y0), float64(x0+w), float64(y0+h), s*0.5, hex(0x5d86c9).C(0.25), true)
 }
 
 // Draw paints a scene.
@@ -248,32 +277,46 @@ func (r *Renderer) Draw(dst *ebiten.Image, sc *Scene) {
 	w := sc.W
 	r.paintFloor(w.M)
 	sx, sy := sc.Shake.X*r.Scale, sc.Shake.Y*r.Scale
-	{
-		o := &ebiten.DrawImageOptions{}
-		o.GeoM.Translate(sx, sy)
-		dst.DrawImage(r.floor, o)
-	}
 	ox, oy := r.OX, r.OY
 	r.OX += sx
 	r.OY += sy
 	defer func() { r.OX, r.OY = ox, oy }()
 
+	sceneImg := r.scene
+	sceneImg.Clear()
+	{
+		o := &ebiten.DrawRectShaderOptions{}
+		o.Uniforms = map[string]any{
+			"Origin":   []float32{float32(r.OX + r.Scale), float32(r.OY + r.Scale)},
+			"Cell":     float32(r.Scale),
+			"Cells":    []float32{sim.GridW - 2, sim.GridH - 2},
+			"Time":     float32(sc.T),
+			"Progress": float32(sc.Progress),
+			"Rewind":   float32(sc.Rewind),
+		}
+		sceneImg.DrawRectShader(r.w, r.h, r.floorSh, o)
+		fo := &ebiten.DrawImageOptions{}
+		fo.GeoM.Translate(sx, sy)
+		sceneImg.DrawImage(r.floor, fo)
+	}
+
 	r.light.Clear()
-	r.drawDoorsAndPlates(dst, sc)
+	r.rim(sceneImg)
+	r.drawDoorsAndPlates(sceneImg, sc)
 	if sc.Ready {
 		r.drawGhostLines(sc)
 	}
 	r.drawTrails(sc)
-	r.drawCores(dst, sc)
-	r.drawFoes(dst, sc)
+	r.drawCores(sceneImg, sc)
+	r.drawFoes(sceneImg, sc)
 	r.drawBeacons(sc)
 	r.drawBolts(sc)
-	r.drawSelves(dst, sc)
+	r.drawSelves(sceneImg, sc)
 	r.drawEffects(sc)
 
 	// Light, then bloom from smaller and smaller copies of it.
 	add := &ebiten.DrawImageOptions{Blend: ebiten.BlendLighter}
-	dst.DrawImage(r.light, add)
+	sceneImg.DrawImage(r.light, add)
 	r.half.Clear()
 	r.qtr.Clear()
 	r.eighth.Clear()
@@ -285,15 +328,32 @@ func (r *Renderer) Draw(dst *ebiten.Image, sc *Scene) {
 	down(r.light, r.half)
 	down(r.half, r.qtr)
 	down(r.qtr, r.eighth)
-	up := func(src *ebiten.Image, a float32) {
+	up := func(to, src *ebiten.Image, a float32) {
 		o := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear, Blend: ebiten.BlendLighter}
 		o.GeoM.Scale(float64(r.w)/float64(src.Bounds().Dx()), float64(r.h)/float64(src.Bounds().Dy()))
 		o.ColorScale.ScaleAlpha(a)
-		dst.DrawImage(src, o)
+		to.DrawImage(src, o)
 	}
-	up(r.half, 0.35)
-	up(r.qtr, 0.45)
-	up(r.eighth, 0.6)
+	up(sceneImg, r.half, 0.35)
+	up(sceneImg, r.qtr, 0.45)
+	up(sceneImg, r.eighth, 0.6)
+
+	// The glass catches the light: wall tops glow near lights, and the
+	// floor reflects them.
+	r.blur.Clear()
+	up(r.blur, r.qtr, 1)
+	up(r.blur, r.eighth, 1)
+	{
+		o := &ebiten.DrawRectShaderOptions{Blend: ebiten.BlendLighter}
+		o.Images[0] = r.blur
+		o.Images[1] = r.mask
+		o.Uniforms = map[string]any{
+			"Reflect":   float32(r.Scale * 0.6),
+			"WallGain":  float32(0.9),
+			"FloorGain": float32(0.22),
+		}
+		sceneImg.DrawRectShader(r.w, r.h, r.catchSh, o)
+	}
 
 	if sc.FlashA > 0.01 {
 		a := sc.FlashA
@@ -303,8 +363,25 @@ func (r *Renderer) Draw(dst *ebiten.Image, sc *Scene) {
 		// Brighten what is lit rather than wash a colour over everything.
 		o := &ebiten.DrawImageOptions{Blend: ebiten.BlendLighter}
 		o.ColorScale.ScaleWithColor(sc.Flash.C(a * 0.5))
-		dst.DrawImage(r.light, o)
-		vector.FillRect(dst, 0, 0, float32(r.w), float32(r.h), sc.Flash.C(a*0.06), false)
+		sceneImg.DrawImage(r.light, o)
+		vector.FillRect(sceneImg, 0, 0, float32(r.w), float32(r.h), sc.Flash.C(a*0.06), false)
+	}
+
+	// The lens.
+	{
+		o := &ebiten.DrawRectShaderOptions{}
+		o.Images[0] = sceneImg
+		aberr := r.Scale * 0.05
+		if sc.Calm {
+			aberr *= 0.5
+		}
+		o.Uniforms = map[string]any{
+			"Aberr":  float32(aberr),
+			"Time":   float32(sc.T),
+			"Rewind": float32(sc.Rewind),
+			"Hurt":   float32(sc.Hurt),
+		}
+		dst.DrawRectShader(r.w, r.h, r.postSh, o)
 	}
 	if sc.Dim > 0 {
 		vector.FillRect(dst, 0, 0, float32(r.w), float32(r.h), color.RGBA{0, 0, 0, uint8(sc.Dim * 255)}, false)
@@ -381,7 +458,7 @@ func (r *Renderer) drawTrails(sc *Scene) {
 			t := float64(k) / float64(n)
 			ax, ay := r.px(tr[k-1])
 			bx, by := r.px(tr[k])
-			bar(r.light, r.sp.line, ax, ay, bx, by, r.Scale*(0.25+0.55*t), col.C(0.5*t*t), true)
+			bar(r.light, r.sp.line, ax, ay, bx, by, r.Scale*(0.2+0.7*t), col.C(0.75*t), true)
 		}
 	}
 }

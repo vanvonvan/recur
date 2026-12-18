@@ -10,7 +10,7 @@ import (
 
 const dt = 1.0 / 60
 
-const trailLen = 16
+const trailLen = 26
 
 // fx is everything that is only for the eye: sparks, rings, trails, shake
 // and flashes, made from the world's events.
@@ -22,7 +22,8 @@ type fx struct {
 	shake  float64 // strength, in units
 	flash  render.RGB
 	flashA float64
-	stop   int // frames of hit-stop
+	stop   int     // frames of hit-stop
+	hurt   float64 // 1 when you fall, fading: the screen's edge burns red
 	rng    *rand.Rand
 	calm   bool
 }
@@ -44,7 +45,7 @@ func newFX() *fx { return &fx{rng: rand.New(rand.NewPCG(1, 2))} }
 
 func (f *fx) clear() {
 	f.parts, f.rings, f.trails, f.pops = f.parts[:0], f.rings[:0], nil, f.pops[:0]
-	f.shake, f.flashA, f.stop = 0, 0, 0
+	f.shake, f.flashA, f.stop, f.hurt = 0, 0, 0, 0
 }
 
 // follow adds the selves' positions to their trails.
@@ -123,9 +124,12 @@ func (f *fx) events(w *sim.World, me int) {
 			f.burst(e.P, 40, col, 11, 0.55, 1.0)
 			f.ring(e.P, 2.4, 0.5, 1, col)
 			if e.Self == me {
-				f.kick(0.45)
-				f.flashOf(render.Foe, 0.9)
-				f.stop = 7
+				f.kick(0.6)
+				f.flashOf(render.Foe, 0.6)
+				f.stop = 9
+				f.hurt = 1
+				f.ring(e.P, 5, 0.9, 1, render.Foe)
+				f.pop(diedBy(sim.Kind(e.A)), e.P, render.Foe, true)
 			} else {
 				f.kick(0.15)
 			}
@@ -197,6 +201,7 @@ func (f *fx) step() {
 		f.shake = 0
 	}
 	f.flashA *= 0.9
+	f.hurt = math.Max(0, f.hurt-dt/1.4)
 }
 
 func (f *fx) shakeVec() sim.Vec {
@@ -204,4 +209,19 @@ func (f *fx) shakeVec() sim.Vec {
 		return sim.Vec{}
 	}
 	return sim.Vec{X: (f.rng.Float64()*2 - 1) * f.shake, Y: (f.rng.Float64()*2 - 1) * f.shake}
+}
+
+// diedBy says in plain words what made a self fall.
+func diedBy(k sim.Kind) string {
+	switch k {
+	case sim.KBolt:
+		return "SHOT"
+	case sim.KHunter:
+		return "CAUGHT BY A HUNTER"
+	case sim.KSentinel:
+		return "CAUGHT BY A SENTINEL"
+	case sim.KBeam:
+		return "BURNED BY THE BEAM"
+	}
+	return "FELL"
 }

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -224,6 +225,9 @@ func (p *play) tick(si sim.Input) {
 	p.fx.follow(s.W)
 	p.fx.events(s.W, s.Me())
 	p.fates()
+	if me := &s.W.Selves[s.Me()]; !me.Alive && me.DiedAt == s.W.Tick-1 {
+		p.say(fmt.Sprintf("You were %s. %s ends the loop early, %s starts it again.", strings.ToLower(diedBy(me.DiedBy)), p.a.binds.short(actEnd), p.a.binds.short(actRetake)), 6)
+	}
 	p.a.ears.world(s.W, s.Me())
 }
 
@@ -327,14 +331,14 @@ func (p *play) stepTake() {
 // scene is what the arena shows now.
 func (p *play) scene() *render.Scene {
 	sc := &render.Scene{W: p.s.W, Me: p.s.Me(), T: p.t, Trails: p.fx.trails,
-		Parts: p.fx.parts, Rings: p.fx.rings, Shake: p.fx.shakeVec(), Flash: p.fx.flash, FlashA: p.fx.flashA,
-		Calm: p.a.st.Calm}
+		Parts: p.fx.parts, Rings: p.fx.rings, Shake: p.fx.shakeVec(), Flash: p.fx.flash, FlashA: p.fx.flashA, Hurt: p.fx.hurt,
+		Calm: p.a.st.Calm, Progress: float64(p.s.W.Tick) / sim.LoopTicks}
 	switch p.mode {
 	case mPlay:
 		if p.s.Phase == sim.Ready {
 			sc.Ready = true
 			for _, k := range p.s.Kept {
-				sc.Ghosts = append(sc.Ghosts, render.GhostLine{Path: k.Path, DiedAt: k.DiedAt})
+				sc.Ghosts = append(sc.Ghosts, render.GhostLine{Path: k.Path, DiedAt: k.DiedAt, DiedBy: k.DiedBy})
 			}
 		}
 	case mRewind:
@@ -348,8 +352,11 @@ func (p *play) scene() *render.Scene {
 			sc.Trails = rewindTrails(p.hist, i)
 		}
 		sc.Flash, sc.FlashA = render.RGB{R: 0.5, G: 0.7, B: 1}, 0.25*math.Sin(f*math.Pi)
+		sc.Rewind = math.Sin(f * math.Pi)
+		sc.Progress = float64(sc.W.Tick) / sim.LoopTicks
 	case mTake:
 		sc.W, sc.Me = p.take, -1
+		sc.Progress = float64(p.take.Tick) / sim.LoopTicks
 	}
 	return sc
 }

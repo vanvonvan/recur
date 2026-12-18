@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -109,6 +110,39 @@ func (p *play) drawLabels(dst *ebiten.Image, sc *render.Scene, lay layout) {
 		drawText(dst, label, x+1, y+1, 13*u, f, center, color.RGBA{0, 0, 0, 200})
 		drawText(dst, label, x, y, 13*u, f, center, rgb(col, 1))
 	}
+	// Foes say what they are doing, in plain words, where the player looks.
+	if !sc.Ready {
+		done := make([]bool, len(sc.W.Foes))
+		for i := range sc.W.Foes {
+			o := &sc.W.Foes[i]
+			t := foeCaption(sc.W, o, sc.Me)
+			if t == "" || done[i] || p.nearBigPop(o.P) {
+				continue
+			}
+			// Foes close together doing the same thing share one caption.
+			at, n := o.P, 1
+			for j := i + 1; j < len(sc.W.Foes); j++ {
+				q := &sc.W.Foes[j]
+				if !done[j] && q.P.Dist(o.P) < 2 && foeCaption(sc.W, q, sc.Me) == t {
+					done[j] = true
+					at = at.Add(q.P)
+					n++
+				}
+			}
+			if n > 1 {
+				at = at.Mul(1 / float64(n))
+				t = fmt.Sprintf("%d %s", n, t)
+			}
+			x, y := r.ToScreen(at.Add(sc.Shake))
+			y -= r.Scale * 1.05
+			col := render.Foe
+			if o.Stun > 0 {
+				col = render.RGB{R: 0.6, G: 0.75, B: 1}
+			}
+			drawText(dst, t, x+1, y+1, 11*u, semi, center, color.RGBA{0, 0, 0, 210})
+			drawText(dst, t, x, y, 11*u, semi, center, rgb(col, 0.95))
+		}
+	}
 	for _, q := range p.fx.pops {
 		x, y := r.ToScreen(q.p)
 		y -= r.Scale*1.6 + q.age*r.Scale*0.9
@@ -127,7 +161,8 @@ func (p *play) drawLabels(dst *ebiten.Image, sc *render.Scene, lay layout) {
 				continue
 			}
 			x, y := r.ToScreen(g.Path[g.DiedAt])
-			t := fmt.Sprintf("%d fell at %s", i+1, secs(g.DiedAt))
+			why := strings.ToLower(diedBy(g.DiedBy))
+			t := fmt.Sprintf("%d %s at %s", i+1, why, secs(g.DiedAt))
 			drawText(dst, t, x, y+r.Scale*0.95, 12*u, medium, center, rgb(render.GhostColour(i), 0.9))
 		}
 	}
@@ -138,8 +173,11 @@ func (p *play) drawHUD(dst *ebiten.Image, lay layout) {
 	u := lay.u
 	s := p.s
 	w := s.W
-	if p.mode == mTake {
+	switch p.mode {
+	case mTake:
 		w = p.take
+	case mRewind:
+		w = p.scene().W
 	}
 	// Top: the level on the left, the loop's clock in the middle, cores on the right.
 	ty := lay.top.y + 46*u
@@ -160,9 +198,6 @@ func (p *play) drawHUD(dst *ebiten.Image, lay layout) {
 		line(dst, x, cy-k, x, cy+k, 1.5*u, cLine)
 	}
 	f := float64(w.Tick) / sim.LoopTicks
-	if p.mode == mRewind {
-		f *= 1 - math.Min(1, p.modeT/rewindTime)
-	}
 	line(dst, cx, cy, cx+cw*f, cy, 3*u, rgb(render.Gold, 1))
 	circle(dst, cx+cw*f, cy, 6*u, rgb(render.Gold, 1))
 	for i, k := range s.Kept {
@@ -231,7 +266,7 @@ func (p *play) drawHUD(dst *ebiten.Image, lay layout) {
 	} else {
 		p.drawKeys(dst, lay)
 	}
-	if p.msgT > 0 && p.msg != "" {
+	if p.msgT > 0 && p.msg != "" && p.mode == mPlay {
 		a := math.Min(1, p.msgT*2)
 		y := lay.arena.y + 30*u
 		wdt := textWidth(p.msg, 17*u, medium) + 40*u
@@ -388,3 +423,50 @@ func (p *play) drawTakeHUD(dst *ebiten.Image, lay layout) {
 }
 
 func ebitenRGBA(r, g, b uint8) color.Color { return color.RGBA{r, g, b, 255} }
+
+// foeCaption says what a foe is doing right now, or "" when it is idle.
+func foeCaption(w *sim.World, o *sim.Foe, me int) string {
+	if !o.Alive {
+		return ""
+	}
+	if o.Stun > 0 {
+		return "STUNNED"
+	}
+	who := func() string {
+		switch {
+		case o.Target < 0:
+			return ""
+		case o.Target == me:
+			return "YOU"
+		case o.Target < len(w.Selves):
+			return fmt.Sprint(o.Target + 1)
+		default:
+			return "THE BEACON"
+		}
+	}
+	switch o.Kind {
+	case sim.KTurret:
+		if o.Lock > 0 && who() != "" {
+			return "AIMING AT " + who()
+		}
+	case sim.KHunter, sim.KSentinel:
+		switch {
+		case o.Chase && who() != "":
+			return "CHASING " + who()
+		case o.Chase:
+			return "SEARCHING"
+		}
+	}
+	return ""
+}
+
+// nearBigPop reports whether a big floating word is showing near p, so
+// smaller captions keep out of its way.
+func (p *play) nearBigPop(at sim.Vec) bool {
+	for _, q := range p.fx.pops {
+		if q.big && q.age < 1.4 && q.p.Dist(at) < 3 {
+			return true
+		}
+	}
+	return false
+}

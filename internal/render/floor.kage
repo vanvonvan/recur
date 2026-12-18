@@ -1,0 +1,89 @@
+//kage:unit pixels
+
+package main
+
+// The arena's floor: smoked glass with a fine grid, and under it a clock
+// ring etched in the glass that fills as the loop runs.
+
+var Origin vec2   // the arena's top-left corner, in pixels
+var Cell float    // pixels per cell
+var Cells vec2    // the arena's size in cells
+var Time float    // seconds
+var Progress float // how much of the loop has run, 0 to 1
+var Rewind float  // 0 to 1 while the world runs backward
+
+func hash(p vec2) float {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
+}
+
+func noise(p vec2) float {
+	i := floor(p)
+	f := fract(p)
+	u := f * f * (3 - 2*f)
+	a := hash(i)
+	b := hash(i + vec2(1, 0))
+	c := hash(i + vec2(0, 1))
+	d := hash(i + vec2(1, 1))
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y)
+}
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	p := dstPos.xy - imageDstOrigin()
+	q := (p - Origin) / Cell // in cells
+	size := Cells * Cell
+	inside := step(0, q.x) * step(0, q.y) * step(q.x, Cells.x) * step(q.y, Cells.y)
+
+	// Outside the arena: deep ink with a faint vertical falloff.
+	outer := vec3(0.012, 0.018, 0.032)
+
+	// The glass: a soft light from above the middle, darker to the corners,
+	// with slow smoky noise in it.
+	c := q / Cells - vec2(0.5, 0.45)
+	lum := 1.0 - dot(c, c)*1.6
+	smoke := noise(q*0.35+vec2(Time*0.03, -Time*0.02))*0.6 + noise(q*1.3-vec2(Time*0.05, 0))*0.4
+	glass := vec3(0.030, 0.050, 0.090)*lum + vec3(0.010, 0.016, 0.030)*smoke
+
+	// Grid: hairlines on every cell, a little brighter every fourth.
+	g := abs(fract(q+0.5) - 0.5) * Cell
+	line := max(1-smoothstep(0.0, 1.2, g.x), 1-smoothstep(0.0, 1.2, g.y))
+	g4 := abs(fract(q/4+0.5) - 0.5) * Cell * 4
+	major := max(1-smoothstep(0.0, 1.4, g4.x), 1-smoothstep(0.0, 1.4, g4.y))
+	glass += vec3(0.20, 0.32, 0.55) * (line*0.035 + major*0.05)
+
+	// The clock ring, centred on the arena.
+	mid := Origin + size/2
+	d := p - mid
+	r := length(d)
+	R := min(size.x, size.y) * 0.46
+	ringW := Cell * 0.06
+	ring := 1 - smoothstep(ringW, ringW+1.5, abs(r-R))
+	// Sixty ticks, longer every five.
+	a := atan2(d.x, -d.y) // 0 at the top, clockwise
+	if a < 0 {
+		a += 2 * 3.14159265
+	}
+	t := a / (2 * 3.14159265)
+	tick := abs(fract(t*60+0.5) - 0.5) * 2 * 3.14159265 * R / 60
+	major5 := abs(fract(t*12+0.5) - 0.5) * 2 * 3.14159265 * R / 12
+	tl := Cell * 0.35
+	tickMask := (1 - smoothstep(0.6, 1.6, tick)) * (1 - smoothstep(tl*0.5, tl*0.5+1, abs(r-R+tl*0.6)))
+	majMask := (1 - smoothstep(1.0, 2.2, major5)) * (1 - smoothstep(tl, tl+1, abs(r-R+tl)))
+	etch := ring*0.10 + tickMask*0.09 + majMask*0.16
+	glass += vec3(0.45, 0.60, 0.85) * etch
+	// The part of the loop that has run glows gold along the ring.
+	run := step(t, Progress)
+	e1 := (r - R) / (Cell * 0.25)
+	glow := exp(-e1 * e1)
+	gold := vec3(1.0, 0.80, 0.45)
+	glass += gold * run * (glow*0.22 + ring*0.25)
+	// The head of the clock.
+	e2 := (t - Progress) * 2 * 3.14159265 * R / (Cell * 0.6)
+	head := exp(-e2*e2) * glow
+	glass += gold * head * 0.8 * step(0.001, Progress)
+
+	// While rewinding, the glass flickers cold.
+	glass += vec3(0.05, 0.10, 0.18) * Rewind * (0.5 + 0.5*sin(q.y*2.0+Time*40))
+
+	col := mix(outer, glass, inside)
+	return vec4(col, 1)
+}

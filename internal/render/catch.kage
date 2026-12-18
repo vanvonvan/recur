@@ -1,0 +1,19 @@
+//kage:unit pixels
+
+package main
+
+// Light catching the glass: lights near a wall light up its frosted top,
+// and the glossy floor shows a faint reflection of every light, a little
+// below it.
+
+var Reflect float // how far below a light its reflection shows, in pixels
+var WallGain float
+var FloorGain float
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	// src0: the blurred light, the size of the window. src1: the wall mask.
+	mask := imageSrc1AtFromSrc0Pos(src0Pos).a
+	lit := imageSrc0At(src0Pos)
+	below := imageSrc0At(src0Pos - vec2(0, Reflect))
+	return lit*mask*WallGain + below*(1-mask)*FloorGain
+}

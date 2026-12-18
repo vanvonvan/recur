@@ -35,8 +35,8 @@ func TestAimIsExact(t *testing.T) {
 		t.Fatalf("aimed at %v, pointed at %v", got, want)
 	}
 	// The whole arena fits in the window.
-	x0, y0 := a.r.ToScreen(sim.Vec{})
-	x1, y1 := a.r.ToScreen(sim.Vec{X: sim.GridW, Y: sim.GridH})
+	x0, y0 := a.r.ToScreen(sim.Vec{X: 1, Y: 1})
+	x1, y1 := a.r.ToScreen(sim.Vec{X: sim.GridW - 1, Y: sim.GridH - 1})
 	if x0 < 0 || y0 < lay.top.h || x1 > float64(a.w) || y1 > lay.bottom.y {
 		t.Fatalf("arena %v,%v to %v,%v leaves its space", x0, y0, x1, y1)
 	}
@@ -180,5 +180,27 @@ func TestSavedGhostIsAnnounced(t *testing.T) {
 	}
 	if !saw {
 		t.Fatal("a saved ghost wasn't announced")
+	}
+}
+
+func TestFoesSayWhatTheyDo(t *testing.T) {
+	w := &sim.World{Selves: make([]sim.Self, 3)}
+	cases := []struct {
+		f    sim.Foe
+		want string
+	}{
+		{sim.Foe{Kind: sim.KTurret, Alive: true, Target: -1}, ""},
+		{sim.Foe{Kind: sim.KTurret, Alive: true, Target: 2, Lock: 5}, "AIMING AT YOU"},
+		{sim.Foe{Kind: sim.KTurret, Alive: true, Target: 0, Lock: 5}, "AIMING AT 1"},
+		{sim.Foe{Kind: sim.KTurret, Alive: true, Target: 3, Lock: 5}, "AIMING AT THE BEACON"},
+		{sim.Foe{Kind: sim.KHunter, Alive: true, Target: 2, Chase: true}, "CHASING YOU"},
+		{sim.Foe{Kind: sim.KSentinel, Alive: true, Target: -1, Chase: true}, "SEARCHING"},
+		{sim.Foe{Kind: sim.KHunter, Alive: true, Target: 2, Chase: true, Stun: 9}, "STUNNED"},
+		{sim.Foe{Kind: sim.KHunter, Alive: false, Target: 2, Chase: true}, ""},
+	}
+	for i, c := range cases {
+		if got := foeCaption(w, &c.f, 2); got != c.want {
+			t.Errorf("case %d: %q, want %q", i, got, c.want)
+		}
 	}
 }

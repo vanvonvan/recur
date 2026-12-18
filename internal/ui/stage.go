@@ -46,22 +46,45 @@ func (a *App) setup(name string) error {
 		a.st.Levels["1-1"] = store.Best{Stars: 3, Selves: 1, Tick: 100}
 		a.st.Levels["1-2"] = store.Best{Stars: 2, Selves: 2, Tick: 400}
 		a.toSelect()
-	case "ready", "play", "rewind", "win", "take":
-		a.startLevel(2)
+	case "fall":
+		a.startLevel(9)
 		p := a.scr.(*play)
-		p.keepWith(sim.Pilot{Role: sim.Blade, Orders: []sim.Order{sim.Go(8, 4), sim.Go(18, 3.5), sim.Dash(22.5, 3.5), sim.Wait(600)}})
+		pl := sim.Pilot{Role: sim.Blade, Orders: []sim.Order{sim.GoNear(1, 0)}}
+		p.s.SetRole(pl.Role)
+		p.s.Begin()
+		for i := 0; i < sim.LoopTicks && p.s.Phase == sim.Playing; i++ {
+			p.t += dt
+			p.fx.step()
+			p.tick(pl.Next(p.s.W, p.s.Me()))
+			if !p.s.W.Selves[0].Alive && p.s.W.Tick > p.s.W.Selves[0].DiedAt+8 {
+				break
+			}
+		}
+		if p.s.W.Selves[0].Alive {
+			return fmt.Errorf("stage fall: the self never fell")
+		}
+	case "ready", "play", "rewind", "win", "take":
+		idx := 9 // 3-1, The Pack: a lure, hunters, three cores
+		a.startLevel(idx)
+		p := a.scr.(*play)
+		sol := levels.Solutions[levels.All[idx].ID]
+		for _, pl := range sol[:len(sol)-1] {
+			p.keepWith(pl)
+		}
 		if name == "ready" {
 			p.msgT = 0
 			p.t = 2
+			p.s.SetRole(sol[len(sol)-1].Role)
 			return nil
 		}
-		pl := sim.Pilot{Role: sim.Blade, Orders: []sim.Order{sim.Go(8, 15), sim.Go(17, 16.5), sim.Dash(22.5, 16.5), sim.Go(24, 12), sim.Dash(28.5, 9.5), sim.Wait(600)}}
+		pl := sol[len(sol)-1]
+		p.s.SetRole(pl.Role)
 		switch name {
 		case "play":
-			p.drive(&pl, 75)
+			p.drive(&pl, 250)
 			p.msgT = 0
 		case "rewind":
-			p.drive(&pl, 200)
+			p.drive(&pl, 300)
 			p.s.FastForward()
 			p.hist = append(p.hist, p.s.W.Clone())
 			p.setMode(mRewind)
@@ -69,13 +92,13 @@ func (a *App) setup(name string) error {
 		case "win", "take":
 			p.drive(&pl, sim.LoopTicks)
 			if p.s.Phase != sim.Won {
-				return fmt.Errorf("stage %s: the scripted loop didn't win (cores left %d)", name, p.s.W.CoresLeft())
+				return fmt.Errorf("stage %s: the solution didn't win (cores left %d)", name, p.s.W.CoresLeft())
 			}
 			p.win()
 			p.modeT = 2
 			if name == "take" {
 				p.watchTake()
-				for i := 0; i < 260; i++ {
+				for i := 0; i < 2*int(float64(p.wonTick)*0.8); i++ {
 					p.t += dt
 					p.fx.step()
 					p.stepTake()
@@ -106,5 +129,3 @@ func StageDrawer(name string, w, h int) (func(*ebiten.Image), error) {
 	}
 	return func(dst *ebiten.Image) { a.Draw(dst) }, nil
 }
-
-var _ = levels.All

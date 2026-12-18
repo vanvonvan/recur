@@ -1,0 +1,50 @@
+//kage:unit pixels
+
+package main
+
+// The lens: colours part a little toward the edges, the corners darken,
+// and a fine grain keeps the dark from banding. Rewinding bends it all.
+
+var Aberr float  // pixels of colour parting at the corners
+var Time float
+var Rewind float // 0 to 1
+var Hurt float   // 0 to 1 just after you fall
+
+func hash(p vec2) float {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453)
+}
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	o := imageSrc0Origin()
+	size := imageSrc0Size()
+	p := src0Pos - o
+	uv := p / size
+	c := uv - 0.5
+	// Rewind: a rolling wave across the picture.
+	if Rewind > 0 {
+		wave := sin(uv.y*18.0+Time*30.0) * Rewind * 6.0
+		p.x += wave
+	}
+	dir := c * 2
+	k := Aberr * (1 + Rewind*2.5 + Hurt*4)
+	r := imageSrc0At(clamp(p+dir*k, vec2(0), size-1) + o).r
+	g := imageSrc0At(clamp(p, vec2(0), size-1) + o).g
+	b := imageSrc0At(clamp(p-dir*k, vec2(0), size-1) + o).b
+	col := vec3(r, g, b)
+	// Vignette.
+	v := 1 - dot(c, c)*0.9
+	col *= clamp(v, 0, 1)
+	// Rewind tints cold.
+	col = mix(col, col*vec3(0.75, 0.95, 1.25), Rewind*0.6)
+	// Falling: the edges burn red and the middle loses its colour for a moment.
+	if Hurt > 0 {
+		e := smoothstep(0.32, 0.72, length(c*vec2(1.0, 1.25)))
+		grey := dot(col, vec3(0.3, 0.5, 0.2))
+		col = mix(col, vec3(grey), Hurt*0.35)
+		col += vec3(0.75, 0.04, 0.12) * e * e * Hurt * 0.6
+	}
+	// Grain.
+	n := hash(p+fract(Time)*vec2(97.0, 13.0)) - 0.5
+	col += n * 0.018
+	return vec4(col, 1)
+}
