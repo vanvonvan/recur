@@ -55,8 +55,8 @@ type Engine struct {
 	musicOn  smooth
 	bed      smooth
 	bedPh    [3]float64
-	t        float64 // music time, seconds into the loop
-	step     int     // the sixteenth last played, -1 for none
+	t        float64   // music time, seconds into the loop
+	step     int       // the sixteenth last played, -1 for none
 	layers   [5]smooth // .v is 1 while the layer plays
 	voices   []voice
 	limit    float64
